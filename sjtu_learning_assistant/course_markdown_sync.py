@@ -20,6 +20,7 @@ from sjtu_learning_assistant.knowledge_documents import (
     skipped_active_content, retained_source_markdown,
 )
 from sjtu_learning_assistant.local_settings import LocalSettings, validate_archive_root
+from sjtu_learning_assistant.markdown_progress import valid_course_sync_manifest
 from sjtu_learning_assistant.course_inventory import AUTO_COURSE_SUFFIXES
 from sjtu_learning_assistant.summary_policy import retry_delay_seconds, recovery_delay_seconds, AUTO_RECOVERY_VERSION
 
@@ -221,7 +222,7 @@ class CourseMarkdownSync:
             if not settings.course_markdown_enabled and not self._manual_requests:
                 if marker.is_file() and marker.stat().st_size <= MAX_MANIFEST_BYTES:
                     saved = json.loads(marker.read_text(encoding='utf-8'))
-                    if saved.get('source_root') == str(source) and type(saved.get('items')) is dict:
+                    if valid_course_sync_manifest(saved, source):
                         self._set(issue_items=issue_items(saved))
                 self._set(status='disabled')
                 return
@@ -250,8 +251,9 @@ class CourseMarkdownSync:
             try:
                 previous = json.loads(marker.read_text(encoding="utf-8"))
                 quota = previous["quota"]
-                if previous["version"] != 1 or previous["source_root"] != str(source) or type(previous["items"]) is not dict or type(quota["used"]) is not int or quota["used"] < 0 or type(quota["day"]) is not str or any(type(item) is not dict for item in previous["items"].values()):
+                if not valid_course_sync_manifest(previous, source) or type(quota["used"]) is not int or quota["used"] < 0 or type(quota["day"]) is not str:
                     raise ValueError()
+                previous["source_root"] = str(source)
                 state = previous
             except (ValueError, KeyError, TypeError, RecursionError):
                 raise KnowledgeCompilerError("课件同步清单损坏，未覆盖输出。") from None
@@ -388,11 +390,24 @@ class CourseMarkdownSync:
         candidates = [path for path in candidates if path.suffix.casefold() in AUTO_COURSE_SUFFIXES]
         active_ids = {digest(path.relative_to(source).as_posix().encode())[:16]
                       for path in candidates if path.is_relative_to(source) and path.is_file() and not path.is_symlink()}
-        # 已不在磁盘上的陈旧登记项标记为 missing，避免永久显示为失败/待处理。
+        # 已不在磁盘上的陈旧登记项标记为 missing，避免永久显示为失败/待处理；
+        # 云盘跨设备恢复或已完成且有有效 Courses/<rel>.md 镜像的条目原样保留。
         for relative, item in list(state['items'].items()):
-            if (source / relative).is_file():
-                continue
-            if item.get('status') != 'missing':
+            try:
+                if safe_destination(source, source / relative).is_file():
+                    continue
+            except (DocumentTextError, KnowledgeCompilerError):
+                pass
+            status = item.get('status')
+            if status in {'completed', 'retained'}:
+                try:
+                    mirror = safe_destination(target, target / "Courses" / (relative + ".md"))
+                    allowed = {item.get('mirror_hash'), item.get('pending_hash')} - {None}
+                    if mirror.is_file() and (not allowed or digest(mirror.read_bytes()) in allowed):
+                        continue
+                except (DocumentTextError, KnowledgeCompilerError, OSError):
+                    pass
+            if status != 'missing':
                 item.update(status='missing')
                 for key in ('error', 'retry_after', 'auto_paused', 'last_recovery'):
                     item.pop(key, None)

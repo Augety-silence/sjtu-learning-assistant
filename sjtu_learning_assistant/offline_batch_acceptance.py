@@ -42,7 +42,8 @@ def safe_root(value):
     check(root.name.startswith('sjtu-batch-fixture-') and root.stat().st_uid==os.getuid() and root.stat().st_mode & 0o077 == 0, 'fixture directory ownership or permissions')
     token=root/'.synthetic-batch-fixture'
     check(not token.is_symlink() and token.read_text()=='isolated fixture v1\n', 'fixture marker required')
-    check(Path(os.environ.get('HOME','')).is_relative_to(root) and Path(os.environ['HOME']).is_dir(),'isolated HOME required')
+    home=Path(os.environ.get('HOME',''))
+    check(not home.is_symlink() and home.is_dir() and home.is_relative_to(root) and home.resolve().is_relative_to(root),'isolated HOME required')
     check(not any(p.is_symlink() for p in root.iterdir()),'symlink in fixture')
     return root
 
@@ -85,19 +86,24 @@ def crash(root, initial):
     from .dashboard_service import CHAT_DEPTH_OPTIONS
     from .agent_runtime.tools import ReadOnlyToolRegistry
     phase='crash-initial' if initial else 'crash-resume'
+    worker_errors=[]; error_lock=threading.Lock()
     class Transport:
         def __init__(self):self.calls=[]
         def chat_completion(self, messages, **kw):
-            self.calls.append(kw.get('max_tokens')); check(kw['max_tokens']==600,'synthetic request cap')
-            if not initial or len(self.calls)>1: check(not kw.get('tools'),'tools enabled on continuation')
-            if len(self.calls)==1:
-                if not initial: check(any(m.get('content')==A for m in messages), 'first recovered anchor missing')
-                return reply(A if initial else B,75 if initial else 50,True)
-            state=summary(svc,tid); expected=[1] if initial else [1,3]
-            check(state['receipts']==expected and state['calls']==2*len(expected),'crash must follow committed reservation with no matching receipt')
-            check(not tool_spy.call_count,'executed a tool before crash')
-            save(root/(phase+'.json'),dict(process=os.getpid(),capabilities='dummy transport; real ledger',state=state,synthetic_requests=self.calls,tool_calls=tool_spy.call_count))
-            os._exit(73 if initial else 74)
+            try:
+                self.calls.append(kw.get('max_tokens')); check(kw['max_tokens']==600,'synthetic request cap')
+                if not initial or len(self.calls)>1: check(not kw.get('tools'),'tools enabled on continuation')
+                if len(self.calls)==1:
+                    if not initial: check(any(m.get('content')==A for m in messages), 'first recovered anchor missing')
+                    return reply(A if initial else B,75 if initial else 50,True)
+                state=summary(svc,tid); expected=[1] if initial else [1,3]
+                check(state['receipts']==expected and state['calls']==2*len(expected),'crash must follow committed reservation with no matching receipt')
+                check(not tool_spy.call_count,'executed a tool before crash')
+                save(root/(phase+'.json'),dict(process=os.getpid(),capabilities='dummy transport; real ledger',state=state,synthetic_requests=self.calls,tool_calls=tool_spy.call_count))
+                os._exit(73 if initial else 74)
+            except BaseException as exc:
+                with error_lock: worker_errors.append(exc)
+                raise
         def close(self):pass
     raw=Transport(); svc=make(root,raw,fresh=initial)
     with patch.object(ReadOnlyToolRegistry,'execute',side_effect=RuntimeError('unexpected tool')) as tool_spy,patch.dict(CHAT_DEPTH_OPTIONS['standard'],{'max_tokens':600}):
@@ -116,8 +122,14 @@ def crash(root, initial):
             snap=svc.ai_chat_stream_start(sid,'继续',resume_task_id=tid,resume_revision=rev)
             check(snap['task']['id']==tid,'new task created')
             for _ in range(280):
+                with error_lock:
+                    if worker_errors:
+                        raise worker_errors[0]
                 if svc.ai_task_status(tid)['task']['status'] not in ('running','queued'):break
                 time.sleep(.05)
+    with error_lock:
+        if worker_errors:
+            raise worker_errors[0]
     raise RuntimeError('expected hard process exit did not occur')
 
 
@@ -185,5 +197,9 @@ def main(phase,value):
             rc=run(root);os._exit(rc)
         else: return 2
     except Exception as e:
-        save(root/(phase+'-error.json'),{'ok':False,'error':type(e).__name__,'detail':str(e)[:240]});return 1
+        try:
+            save(root/(phase+'-error.json'),{'ok':False,'error':type(e).__name__,'detail':str(e)[:240]})
+        except FileExistsError:
+            print(f'{phase} failed: {type(e).__name__}: {e}', file=sys.stderr)
+        return 1
     return 0

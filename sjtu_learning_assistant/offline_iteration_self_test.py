@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -55,6 +56,8 @@ def run(root: Path) -> dict:
     service = DashboardService(engine, archive_root=archive, settings_store=settings,
                                cloud_provider_factory=SyntheticDrive,
                                local_projects_path=root / 'projects.json', ai_key_loader=lambda: 'synthetic',
+                               ai_key_saved_checker=lambda: True,
+                               mail_attachments_root=root / 'mail-attachments',
                                ai_client_factory=lambda **unused: fake)
     try:
         chat = service.ai_chat_new('deepseek-chat', 'standard', 'general')['id']
@@ -149,11 +152,16 @@ def main(argv) -> int:
     if len(argv) != 1 or not Path(argv[0]).is_absolute():
         return 2
     output = Path(argv[0])
+    if output.is_symlink() or output.exists() or not output.parent.is_dir():
+        return 2
+    from .frontend_self_test import _isolate_environment
     try:
         with tempfile.TemporaryDirectory(prefix='sjtu-iteration-') as directory:
+            _isolate_environment(Path(directory) / 'env')
             result = run(Path(directory))
     except Exception as exc:
         result = dict(ok=False, failure_type=type(exc).__name__, failure=str(exc)[:180])
-    with output.open('x', encoding='utf-8') as stream:
+    fd = os.open(str(output), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
     return 0 if result.get('ok') else 1

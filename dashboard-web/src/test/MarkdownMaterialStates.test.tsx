@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { MarkdownSyncProgress } from "@/components/MarkdownSyncProgress";
 import { getMarkdownSyncProgress } from "@/lib/api";
@@ -34,7 +36,13 @@ const base: MarkdownSyncProgressState = {
     failed: 0,
   },
 };
+const originalInnerWidth = window.innerWidth;
 afterEach(() => {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: originalInnerWidth,
+  });
   cleanup();
   vi.clearAllMocks();
 });
@@ -120,4 +128,68 @@ it("旧后端只有汇总时不虚构逐项状态", async () => {
   render(<MarkdownSyncProgress embedded onNavigate={vi.fn()} />);
   await screen.findByText("本学期后台补齐");
   expect(screen.queryByText(/逐项查看原件与 MD 状态/)).toBeNull();
+});
+
+it("窄屏 360px 下超长文件名与原件/MD 双状态同时完整呈现并具备换行样式", async () => {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: 360,
+  });
+  const longPdf = `${"A".repeat(120)}.pdf`;
+  const longPptx = `${"B".repeat(120)}.pptx`;
+  vi.mocked(getMarkdownSyncProgress).mockResolvedValue({
+    ...base,
+    current_term_md: {
+      ...base.current_term_md!,
+      material_states_total: 2,
+      material_states: [
+        {
+          id: "long-1",
+          name: longPdf,
+          original_status: "local",
+          md_status: "ready",
+          failure_code: null,
+          wake_on: [],
+        },
+        {
+          id: "long-2",
+          name: longPptx,
+          original_status: "cloud",
+          md_status: "blocked",
+          failure_code: "auth_required",
+          wake_on: ["cloud_credentials"],
+        },
+      ],
+    },
+  });
+
+  render(<MarkdownSyncProgress embedded onNavigate={vi.fn()} />);
+  const summary = await screen.findByText(/逐项查看原件与 MD 状态/);
+  fireEvent.click(summary);
+
+  const list = screen.getByRole("list", { name: "资料双状态明细" });
+  const items = list.querySelectorAll("li");
+  expect(items).toHaveLength(2);
+  expect(items[0].querySelector("strong")?.textContent).toBe(longPdf);
+  expect(items[0].textContent).toContain("原件：本地已保留；MD：可阅读。");
+  expect(items[1].querySelector("strong")?.textContent).toBe(longPptx);
+  expect(items[1].textContent).toContain("原件：云端已登记；MD：等待依赖。");
+
+  const featuresCss = readFileSync(
+    resolve(process.cwd(), "src/v2/features.css"),
+    "utf8",
+  );
+  expect(featuresCss).toContain(
+    '.markdown-progress-window ul[aria-label="资料双状态明细"]{display:grid;gap:8px;margin-top:8px',
+  );
+  expect(featuresCss).toContain(
+    '.markdown-progress-window ul[aria-label="资料双状态明细"] li{min-width:0;overflow-wrap:anywhere}',
+  );
+  expect(featuresCss).toContain(
+    '.markdown-progress-window ul[aria-label="资料双状态明细"] li>strong{display:block;overflow-wrap:anywhere;word-break:break-word}',
+  );
+  expect(featuresCss).toContain(
+    ".markdown-progress-window details>summary{overflow-wrap:anywhere;cursor:pointer}",
+  );
 });

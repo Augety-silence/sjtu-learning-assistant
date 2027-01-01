@@ -63,7 +63,7 @@ def _convert_local(source, name, destination, cancelled, text_only, rollback):
         if len(payload) > free_after_reserve(target.parent):
             raise StoragePaused('本地知识稿空间不足，等待释放。', file_specific=True)
         if target.parent != destination and not target.parent.exists():
-            target.parent.mkdir(mode=0o700)
+            target.parent.mkdir(mode=0o700, parents=True)
             rollback.callback(_remove_empty, target.parent)
         fd, temp = tempfile.mkstemp(dir=target.parent)
         try:
@@ -148,10 +148,14 @@ def _convert_local(source, name, destination, cancelled, text_only, rollback):
                 if attachments:
                     body += '\n## 内嵌图片与附件\n\n'
                 for number, member in enumerate(attachments, 1):
-                    relative = f'assets/attachment-{number:04d}{Path(member).suffix[:12]}'
+                    raw_suffix = Path(member).suffix
+                    safe_suffix = re.sub(r'[^A-Za-z0-9._-]', '', raw_suffix)[:12]
+                    if safe_suffix in {'.', '..'}:
+                        safe_suffix = ''
+                    relative = f'assets/attachment-{number:04d}{safe_suffix}'
                     assets[relative] = write(relative, _read_entry(archive, member, 24 * 1024**2))
                     label = f'内嵌资源 {number}'
-                    prefix = '!' if Path(member).suffix.casefold() in {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'} else ''
+                    prefix = '!' if safe_suffix.casefold() in {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'} else ''
                     body += f'{prefix}[{label}]({relative})\n\n'
             finally:
                 archive.close()

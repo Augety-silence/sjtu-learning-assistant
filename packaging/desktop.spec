@@ -100,6 +100,7 @@ hiddenimports = [
     "sqlalchemy.dialects.sqlite.pysqlite",
     "sqlalchemy.ext.baked",
     "sqlalchemy.sql.default_comparator",
+    "unittest.mock",
     "webview.platforms.cocoa",
 ]
 

@@ -41,8 +41,8 @@ import {
 import {
   AI_CHAT_STREAM_EVENT,
   clearAiWorkspace,
-  createAiChatSession,
   continueAiChatOutput,
+  createAiChatSession,
   deleteAiChatSession,
   getAiChatSession,
   getAiChatSessions,
@@ -389,6 +389,7 @@ export function AIChatView({
   const outputResumeCursors = useRef(
     new Map<string, { taskId: string; afterSequence: number }>(),
   );
+  const continuationTasksRef = useRef(new Map<string, unknown>());
   const lifecycleRef = useRef({ mounted: false, epoch: 0 });
   const consumePendingRef = useRef<(() => void) | null>(null);
   const handledWorkspaceRequestRef = useRef<string | null>(null);
@@ -966,6 +967,7 @@ export function AIChatView({
       snapshot.resumable_output_task_id =
         session.resumable_output_task_id ?? null;
       if (
+        snapshot.active_task &&
         serverTask &&
         typeof serverCursor === "number" &&
         Number.isSafeInteger(serverCursor) &&
@@ -975,8 +977,6 @@ export function AIChatView({
           taskId: serverTask.id,
           afterSequence: serverCursor,
         });
-        // The same ID can be active again in a new execution.
-        snapshot.active_task = serverTask;
       }
       if (snapshot.resumable_output_task_id) {
         clearPersistedChatTask(session.id, snapshot.resumable_output_task_id);
@@ -1024,6 +1024,7 @@ export function AIChatView({
       }
       reconcileChatTask(snapshot);
       if (
+        snapshot.active_task &&
         serverTask &&
         typeof serverCursor === "number" &&
         Number.isSafeInteger(serverCursor) &&
@@ -1099,9 +1100,6 @@ export function AIChatView({
       const sequence = ++sessionLoadSequenceRef.current;
       setLoading(true);
       setError(null);
-      setActive((current) =>
-        current ? { ...current, resumable_output_task_id: null } : current,
-      );
       try {
         const session = await getAiChatSession(sessionId);
         if (sequence !== sessionLoadSequenceRef.current) return;
@@ -1613,6 +1611,9 @@ export function AIChatView({
       dispatchingContinuation ? null : resumeTaskId,
     );
     if (!task) return;
+    if (outputContinuation) {
+      continuationTasksRef.current.set(request.sessionId, task);
+    }
     if (dispatchingContinuation) {
       resumeRetryRef.current.delete(request.sessionId);
       const timer = resumeTimersRef.current.get(request.sessionId);
@@ -2117,6 +2118,9 @@ export function AIChatView({
         failedRequestsRef.current.set(request.sessionId, [...stash, failed]);
       }
     } finally {
+      if (continuationTasksRef.current.get(request.sessionId) === task) {
+        continuationTasksRef.current.delete(request.sessionId);
+      }
       sessionTasks.finish(request.sessionId, task);
       if (
         ownsUi() &&
@@ -2238,6 +2242,11 @@ export function AIChatView({
     }
     if (!text || attachmentBusy || !active || !selectedPresetId) return;
     if (maskingRef.current) return;
+    if (continuationTasksRef.current.has(active.id)) {
+      setCanRetry(false);
+      setError("当前正恢复纯文本回复，补充未发送；请等待结束后重新发送。");
+      return;
+    }
     const completedIssue = completedResultIssuesRef.current.get(active.id);
     if (completedIssue?.request?.text === text) {
       setCanRetry(false);
@@ -2706,6 +2715,7 @@ export function AIChatView({
                     continuationTaskId,
                     { revision },
                   );
+                  focusIfPresent(textareaRef.current);
                 }}
               >
                 继续回答

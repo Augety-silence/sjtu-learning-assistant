@@ -15,6 +15,7 @@ import logging.handlers
 import os
 import queue as thread_queue
 import secrets
+import signal
 import stat
 import subprocess
 import sys
@@ -254,8 +255,21 @@ from sjtu_learning_assistant.mail_send import MailSendError
 from sjtu_learning_assistant.credential_store import mail_password_saved
 
 
+_BRIDGE_LOCK_BOOTSTRAP = threading.RLock()
+
+
 class DesktopBridge:
     """Single pywebview API surface; actions are explicit and allowlisted."""
+
+    def _service_lock(self) -> threading.RLock:
+        lock = getattr(self, "_service_init_lock", None)
+        if lock is None:
+            with _BRIDGE_LOCK_BOOTSTRAP:
+                lock = getattr(self, "_service_init_lock", None)
+                if lock is None:
+                    lock = threading.RLock()
+                    self._service_init_lock = lock
+        return lock
 
     def __init__(
         self,
@@ -276,6 +290,9 @@ class DesktopBridge:
         sync_scheduler: DesktopScheduler | None = None,
     ) -> None:
         self._service = service
+        self._service_init_lock = threading.RLock()
+        self._facilities_reader = None
+        self._shuiyuan_reader = None
         self._market_setup = None
         self._campus_browser: CampusWebService | None = None
         self._campus_browser_lock = threading.Lock()
@@ -668,9 +685,11 @@ class DesktopBridge:
         arguments = dict(payload)
         action = arguments.pop('action', None)
         validate(action, arguments)
-        if not getattr(self, '_facilities_reader', None):
-            self._facilities_reader = CampusFacilitiesService(self._campus_service)
-        return self._facilities_reader.dispatch(action, arguments)
+        with self._service_lock():
+            if not getattr(self, '_facilities_reader', None):
+                self._facilities_reader = CampusFacilitiesService(self._campus_service)
+            reader = self._facilities_reader
+        return reader.dispatch(action, arguments)
 
     def _campus_monitor(self, operation, payload):
         if operation == 'list': _empty_payload(payload)
@@ -699,9 +718,11 @@ class DesktopBridge:
         # 先校验参数，再启动浏览器或访问本机认证层。
         from sjtu_learning_assistant.shuiyuan import validate
         validate(operation, dict(payload))
-        if not getattr(self, "_shuiyuan_reader", None):
-            self._shuiyuan_reader = ShuiyuanService(self._campus_service)
-        return self._shuiyuan_reader.dispatch(operation, dict(payload))
+        with self._service_lock():
+            if not getattr(self, "_shuiyuan_reader", None):
+                self._shuiyuan_reader = ShuiyuanService(self._campus_service)
+            reader = self._shuiyuan_reader
+        return reader.dispatch(operation, dict(payload))
 
     def _school_model_api(self, operation, payload):
         from sjtu_learning_assistant.school_model_api import SchoolModelBinding, SchoolModelError
@@ -1108,6 +1129,13 @@ class DesktopBridge:
             attachment_ids = [
                 _positive_id(value, "附件标识") for value in attachment_ids
             ]
+        skill_ids = payload.get("skill_ids")
+        if skill_ids is not None:
+            if type(skill_ids) is not list or len(skill_ids) > 20:
+                raise DashboardError("技能标识列表无效。")
+            skill_ids = [
+                _bounded_id(value, limit=40, label="技能标识") for value in skill_ids
+            ]
         page_context = payload.get("page_context")
         if page_context is not None and type(page_context) is not dict:
             raise DashboardError("页面上下文格式无效。")
@@ -1119,7 +1147,7 @@ class DesktopBridge:
             preset_id,
             attachment_ids,
             page_context,
-            **({'skill_ids': payload['skill_ids']} if payload.get('skill_ids') else {}),
+            **({'skill_ids': skill_ids} if skill_ids else {}),
         )
 
     def _ai_task_status(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1302,15 +1330,17 @@ class DesktopBridge:
     def _market_action(self, action, payload):
         from sjtu_learning_assistant.market_link import MarketSetup, MarketLinkError
         from sjtu_learning_assistant.mcp_oauth import OAuthError, login_status, cancel_login
-        if self._market_setup is None:
-            self._market_setup = MarketSetup(self._service, APP_SUPPORT_DIR)
+        with self._service_lock():
+            if getattr(self, "_market_setup", None) is None:
+                self._market_setup = MarketSetup(self._service, APP_SUPPORT_DIR)
+            market_setup = self._market_setup
         try:
             if action == 'pending':
                 _empty_payload(payload)
-                return self._market_setup.pending()
-            if action == 'prepare': return self._market_setup.prepare(payload)
-            if action == 'confirm': return self._market_setup.confirm(payload)
-            if action == 'oauth_start': return self._market_setup.oauth_start(payload)
+                return market_setup.pending()
+            if action == 'prepare': return market_setup.prepare(payload)
+            if action == 'confirm': return market_setup.confirm(payload)
+            if action == 'oauth_start': return market_setup.oauth_start(payload)
             _only_keys(payload, {'jobId'})
             job_id = _bounded_id(payload.get('jobId'), limit=32, label='登录流程标识')
             return login_status(job_id) if action == 'oauth_status' else cancel_login(job_id)
@@ -2143,21 +2173,23 @@ class DesktopBridge:
         return self._service.calendar(year, month, course_ids=course_ids)
 
     def _require_timetable(self) -> TimetableService:
-        if self._timetable is None:
+        if getattr(self, "_timetable", None) is None:
             raise DashboardError("课表服务不可用。")
         return self._timetable
 
     def _jaccount_service(self):
-        if self._jaccount is None:
-            self._jaccount = JAccountService()
-        if self._timetable is not None:
-            self._timetable.jaccount = self._jaccount
-        return self._jaccount
+        with self._service_lock():
+            if getattr(self, "_jaccount", None) is None:
+                self._jaccount = JAccountService()
+            if getattr(self, "_timetable", None) is not None:
+                self._timetable.jaccount = self._jaccount
+            return self._jaccount
 
     def _campus_sso_service(self):
-        if self._campus_sso is None:
-            self._campus_sso = CampusSSOService(APP_SUPPORT_DIR)
-        return self._campus_sso
+        with self._service_lock():
+            if getattr(self, "_campus_sso", None) is None:
+                self._campus_sso = CampusSSOService(APP_SUPPORT_DIR)
+            return self._campus_sso
 
     def _campus_sso_status(self, payload):
         _empty_payload(payload)
@@ -2193,10 +2225,11 @@ class DesktopBridge:
         return {"status": service.status(), "sync": self._service.trigger_sync(), "mail_count": 0}
 
     def _jaccount_contents(self):
-        if self._jaccount_content is None:
-            self._jaccount_content = JAccountContent(self._jaccount_service(),
-                self._require_timetable(), self._service.engine)
-        return self._jaccount_content
+        with self._service_lock():
+            if getattr(self, "_jaccount_content", None) is None:
+                self._jaccount_content = JAccountContent(self._jaccount_service(),
+                    self._require_timetable(), self._service.engine)
+            return self._jaccount_content
 
     def _jaccount_status(self, payload):
         _empty_payload(payload)
@@ -3655,6 +3688,78 @@ def _prepare_desktop_browser_storage() -> Path:
     return storage.path
 
 
+def _request_desktop_shutdown(
+    window: object,
+    on_before_terminate: Callable[[], None] | None = None,
+) -> None:
+    if sys.platform == "darwin":
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+
+            app = AppKit.NSApplication.sharedApplication()
+            is_running = getattr(app, "isRunning", None)
+            if app is not None and (not callable(is_running) or is_running()):
+                def _terminate() -> None:
+                    if on_before_terminate is not None:
+                        on_before_terminate()
+                    app.terminate_(None)
+
+                AppHelper.callAfter(_terminate)
+                return
+        except Exception:
+            pass
+    destroy = getattr(window, "destroy", None)
+    if callable(destroy):
+        try:
+            destroy()
+        except Exception:
+            pass
+
+
+def _install_shutdown_signal_handlers(window: object) -> Callable[[], None]:
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    previous: dict[int, Any] = {}
+    shutting_down = False
+    received_signum: int | None = None
+    logged = False
+
+    def _log_received_signal() -> None:
+        nonlocal logged
+        if received_signum is not None and not logged:
+            logged = True
+            LOGGER.info("收到退出信号 %s，正在关闭窗口并释放资源。", received_signum)
+
+    def handle_signal(signum: int, _frame: object) -> None:
+        nonlocal shutting_down, received_signum
+        if shutting_down:
+            return
+        shutting_down = True
+        received_signum = signum
+        _request_desktop_shutdown(window, on_before_terminate=_log_received_signal)
+
+    for name in ("SIGTERM", "SIGINT"):
+        signum = getattr(signal, name, None)
+        if signum is None:
+            continue
+        try:
+            previous[signum] = signal.getsignal(signum)
+            signal.signal(signum, handle_signal)
+        except (OSError, ValueError):
+            pass
+
+    def restore() -> None:
+        for signum, handler in previous.items():
+            try:
+                signal.signal(signum, handler)
+            except (OSError, ValueError):
+                pass
+        _log_received_signal()
+
+    return restore
+
+
 def run_desktop_app() -> int:
     """Create the native window. Tests exercise components without calling this."""
     _configure_desktop_logging()
@@ -3894,6 +3999,7 @@ def _run_desktop_app(instance: DesktopInstance) -> int:
         }
         if sys.platform == 'win32':
             start_options['gui'] = 'edgechromium'
+        restore_signals = _install_shutdown_signal_handlers(window)
         try:
             if windows_frontend:
                 windows_frontend.arm_timeout()
@@ -3909,6 +4015,8 @@ def _run_desktop_app(instance: DesktopInstance) -> int:
                     f"错误：无法启动界面（{type(exc).__name__}: {safe_message(exc)}）。请重新安装 SJTU 学习助手。"
                 )
             return 2
+        finally:
+            restore_signals()
         return 0
     except CampusWebError as exc:
         LOGGER.warning("校内网页服务启动失败；category=%s", exc.category)

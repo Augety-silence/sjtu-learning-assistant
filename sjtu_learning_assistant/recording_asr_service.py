@@ -292,6 +292,7 @@ class RecordingASRService:
             raise RecordingASRError("unauthorized_markdown_root")
         _safe_path(selected)
         def authorize():
+            nonlocal selected
             manifest = self._manifest()
             roots = manifest.get("authorized_markdown_roots", [])
             if not isinstance(roots, list) or any(not isinstance(root, str) for root in roots):
@@ -302,6 +303,9 @@ class RecordingASRService:
                 self._put_manifest(manifest)
             if str(selected) not in roots:
                 raise RecordingASRError("unauthorized_markdown_root")
+            if (selected != configured and not selected.exists() and not selected.parent.exists()
+                    and configured.is_dir() and configured.parent.is_dir()):
+                selected = configured
             job["markdown_root"] = str(selected)
         if locked:
             authorize()
@@ -365,7 +369,11 @@ class RecordingASRService:
             self._write_job(self._directory(job["source_id"]) / "job.json", job)
         if job['state'] in {'completed', 'skipped_source_text', 'cancelled', 'canceled'}:
             try:
-                reclaim_recordings(self.root, only=self._directory(job['source_id']).name)
+                reclaim_recordings(
+                    self.root,
+                    only=self._directory(job['source_id']).name,
+                    markdown_root=Path(self.markdown_root()),
+                )
             except OSError:
                 pass  # Cleanup must never roll back publication or cause a paid retry.
         if self.on_updated:
@@ -1104,7 +1112,8 @@ class RecordingASRService:
 
     def _process(self, job):
         directory = self._directory(job["source_id"])
-        if not job.get("markdown_root"):
+        if not job.get("markdown_root") or (
+                not Path(job["markdown_root"]).exists() and not Path(job["markdown_root"]).parent.exists()):
             self._pin_markdown_root(job)
             self._save(job)
         # Drain retained success even if source checks/network/keys are unavailable.

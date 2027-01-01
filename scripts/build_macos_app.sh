@@ -11,7 +11,11 @@ fi
 
 PYTHON_BIN="${PYTHON_BIN:-$ROOT_DIR/.venv/bin/python}"
 if [[ ! -x "$PYTHON_BIN" ]]; then
-  python3 -m venv "$ROOT_DIR/.venv"
+  BOOTSTRAP_PYTHON="python3"
+  if command -v python3.12 >/dev/null 2>&1; then
+    BOOTSTRAP_PYTHON="python3.12"
+  fi
+  "$BOOTSTRAP_PYTHON" -m venv "$ROOT_DIR/.venv"
   PYTHON_BIN="$ROOT_DIR/.venv/bin/python"
 fi
 

@@ -222,3 +222,92 @@ def test_user_edit_of_retained_original_is_not_ready_or_overwritten(sandbox):
     with writes(engine) as counts:
         assert states(worker.run_once())['local.txt'] == view
     assert not counts and calls == ['local'] and path.read_bytes() == b'x' * 180
+
+
+@pytest.mark.parametrize('exc_cls,expected_code,expected_wake', [
+    (CloudNetworkError, 'network_error', ['retry_deadline']),
+    (CloudAuthError, 'auth_required', ['cloud_credentials']),
+])
+def test_cloud_policy_upload_errors_map_and_wake_without_redownload(sandbox, monkeypatch, exc_cls, expected_code, expected_wake):
+    engine, _, add, calls, jobs, make = sandbox
+    add('up', 120)
+    allow = False
+    uploaded = []
+    class FakeCloud:
+        def upload_verified_original(self, path, name, expected):
+            if not allow:
+                raise exc_cls('opaque cloud failure')
+            uploaded.append(name)
+            return f'Archive/{name}'
+    class VirtualTime:
+        now = 1_800_000_000.0
+        time_ns = staticmethod(queue.time.time_ns)
+        @classmethod
+        def time(cls):
+            return cls.now
+    monkeypatch.setattr(queue, 'time', VirtualTime)
+    worker = make('cloud')
+    worker.cloud = FakeCloud()
+    first = worker.run_once()
+    view = states(first)['up.txt']
+    assert view['failure_code'] == expected_code
+    assert view['wake_on'] == expected_wake
+    assert jobs()['up']['md_path']
+    allow = True
+    if exc_cls is CloudAuthError:
+        worker.notify(cloud_credentials_changed=True)
+    else:
+        VirtualTime.now += 4000
+    second = worker.run_once()
+    assert second['completed'] == 1 and second['failed'] == 0
+    assert calls == ['up'] and uploaded == ['up.txt']
+
+
+def test_canvas_httpx_network_error_maps_to_network_error(sandbox):
+    import httpx
+    from sjtu_learning_assistant.archive_service import ArchiveService
+    engine, root, add, _, jobs, make = sandbox
+    add('net', 64)
+    def fail_canvas(request):
+        raise httpx.ReadTimeout('timed out', request=request)
+    canvas = httpx.Client(base_url='https://oc.sjtu.edu.cn', transport=httpx.MockTransport(fail_canvas))
+    svc = ArchiveService(engine, canvas, archive_root=root)
+    worker = make('knowledge')
+    worker.downloader = svc.download_temporary
+    res = worker.run_once()
+    canvas.close()
+    view = states(res)['net.txt']
+    assert view['failure_code'] == 'network_error'
+    assert view['wake_on'] == ['retry_deadline']
+
+
+def test_material_state_uses_max_attempts_and_missing_local_original_is_not_reported_local(sandbox):
+    engine, root, add, _, jobs, make = sandbox
+    add('item', 100)
+    worker = make('local')
+    assert worker.run_once()['completed'] == 1
+    saved = jobs()['item']
+    Path(saved['original_archive']['local_path']).unlink()
+    worker.downloader = Mock(side_effect=CloudNetworkError('offline'))
+    res = worker.run_once()
+    view = states(res)['item.txt']
+    assert view['original_status'] != 'local'
+    assert view['failure_code'] == 'network_error'
+    with Session(engine) as db:
+        file = db.scalar(select(CourseFile).where(CourseFile.source_id == 'item'))
+        fake_job = dict(saved, state='failed', transfer_error='network_error', transfer_attempts=1, attempts=3)
+        st = queue._material_state(root, saved['key'], file, fake_job)
+        assert st['wake_on'] == ['manual_review']
+
+
+def test_archive_local_first_verify_md_failure_sets_verification_failed_without_md_path(sandbox, monkeypatch):
+    engine, root, add, _, jobs, make = sandbox
+    add('badmd', 100)
+    worker = make('local')
+    monkeypatch.setattr(queue, 'verify_md', Mock(side_effect=ValueError('bad md')))
+    res = worker.run_once()
+    assert res['failed'] == 1
+    saved = jobs()['badmd']
+    assert saved['state'] == 'archived_only'
+    assert saved['failure_code'] == 'verification_failed'
+    assert 'md_path' not in saved

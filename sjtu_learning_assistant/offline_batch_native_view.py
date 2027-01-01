@@ -25,23 +25,81 @@ PROBE = r'''(() => {
     pageTitle:document.querySelector('h1')?.textContent||'', banner:box?.innerText||''}; })()'''
 
 
+def _isolate_wkwebview_stores(profile):
+    import Foundation
+    import objc
+    import webview.platforms.cocoa as cocoa
+
+    real_webkit = sys.modules.get('WebKit')
+    if real_webkit is None:
+        import WebKit as real_webkit
+    real_stores = real_webkit.WKWebsiteDataStore
+    rule_store = real_webkit.WKContentRuleListStore.storeWithURL_(
+        Foundation.NSURL.fileURLWithPath_(str(Path(profile) / 'rules'))
+    )
+    lookup = dict(done=False, value=None)
+
+    def found(value, error):
+        lookup.update(done=True, value=value if error is None else None)
+
+    rule_store.lookUpContentRuleListForIdentifier_completionHandler_('sjtu-offline-startup', found)
+    deadline = time.monotonic() + 10
+    while not lookup.get('done') and time.monotonic() < deadline:
+        Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.05))
+    rule = lookup.get('value')
+    check(rule is not None, 'Native content blocking rule missing')
+    base = cocoa.BrowserView.WebKitHost
+    pending = []
+
+    def initWithFrame_(self, frame):
+        config = real_webkit.WKWebViewConfiguration.new()
+        store = real_stores.nonPersistentDataStore()
+        pending.append(store)
+        config.setWebsiteDataStore_(store)
+        config.userContentController().addContentRuleList_(rule)
+        return objc.super(base, self).initWithFrame_configuration_(frame, config)
+
+    objc.classAddMethods(base, (objc.selector(initWithFrame_, signature=base.initWithFrame_.signature),))
+
+    class PerWebViewStores:
+        def defaultDataStore(self):
+            return pending.pop(0) if pending else real_stores.nonPersistentDataStore()
+
+        def __getattr__(self, name):
+            return getattr(real_stores, name)
+
+    class PerWebViewKit:
+        WKWebsiteDataStore = PerWebViewStores()
+
+        def __getattr__(self, name):
+            return getattr(real_webkit, name)
+
+    cocoa.WebKit = PerWebViewKit()
+
+
 def run(root):
     import webview
     from .frontend_self_test import _secure_macos,RejectBridge
     from .frontend_startup import validate_frontend
     from .agent_runtime.tools import ReadOnlyToolRegistry
-    from desktop_app import DesktopBridge
+    DesktopBridge = getattr(sys.modules.get('__main__'), 'DesktopBridge', None)
+    if DesktopBridge is None:
+        from desktop_app import DesktopBridge
     check(sys.platform=='darwin' and getattr(sys,'frozen',False), 'native proof requires frozen macOS executable')
     index=Path(sys._MEIPASS)/'dashboard-web/dist/index.html';fingerprint=validate_frontend(index)
     identity=load(root/'identity.json');sid=identity['session'];tid=identity['task'];stale=load(root/'first-revision.json')['revision']
-    profile=root/'native-profile';profile.mkdir(mode=0o700);_secure_macos(profile)
-    release=threading.Event(); started=threading.Event();requests=[]; responses=[]; guard=threading.Lock()
+    profile=root/'native-profile';profile.mkdir(mode=0o700);_secure_macos(profile);_isolate_wkwebview_stores(profile)
+    release=threading.Event(); started=threading.Event();requests=[]; responses=[]; guard=threading.Lock(); worker_errors=[]
     class Model:
         def chat_completion(self,messages,**kw):
-            check(not kw.get('tools') and not kw.get('tool_choice'),'tools in recovered request')
-            check(any(m.get('role')=='assistant' and m.get('content')==A+B for m in messages),'second recovered anchor mismatch')
-            with guard: requests.append(kw['max_tokens'])
-            started.set();check(release.wait(1200),'second window did not submit within fixture deadline');return reply(C,25,False)
+            try:
+                check(not kw.get('tools') and not kw.get('tool_choice'),'tools in recovered request')
+                check(any(m.get('role')=='assistant' and m.get('content')==A+B for m in messages),'second recovered anchor mismatch')
+                with guard: requests.append(kw['max_tokens'])
+                started.set();check(release.wait(1200),'second window did not submit within fixture deadline');return reply(C,25,False)
+            except BaseException as exc:
+                with guard: worker_errors.append(exc)
+                raise
         def close(self): pass
     model=Model(); services=[make(root,model) for _ in range(3)]
     origin=services[0].ai_chat_session(sid); revision=origin['resumable_output_revision']
@@ -71,39 +129,53 @@ def run(root):
             if action=='ai_presets':return dict(ok=True,data={'items':[dict(id='general',name='学习 Agent',description='离线验收',allowed_tools=[])],'default_preset_id':'general','skills':[]})
             if action=='ai_workspace_status':return dict(ok=True,data={'ready':False})
             return self._shell.invoke(action,payload)
-    gates=dict(zip(('OLD','A','B'),[Gate(s,n) for s,n in zip(services,('OLD','A','B'))]));windows={}
-    for name,gate in gates.items():
-        windows[name]=webview.create_window('SJTU · 离线验收 '+name,index.as_uri()+'?build='+fingerprint+'#/ai-chat',js_api=gate,width=1100,height=780,min_size=(900,650))
     detail=None
     if (root/'verified-evidence-queue.json').is_file():
         from .offline_batch2_detail_view import DetailWindow
         detail=DetailWindow(root,webview,index,fingerprint)
+    gates=dict(zip(('OLD','A','B'),[Gate(s,n) for s,n in zip(services,('OLD','A','B'))]))
+    created={}
+    for name in ('B','A','OLD'):
+        created[name]=webview.create_window('SJTU · 离线验收 '+name,index.as_uri()+'?build='+fingerprint+'#/ai-chat',js_api=gates[name],width=1100,height=780,min_size=(900,650))
+    windows={name:created[name] for name in ('OLD','A','B')}
     cases={};err=[];deadline=time.monotonic()+5400
     def wait_for(fn,label,timeout=1200):
         end=min(deadline,time.monotonic()+timeout)
         while time.monotonic()<end:
+            with guard:
+                if worker_errors:
+                    raise worker_errors[0]
             value=fn()
             if value:return value
             time.sleep(.14)
+        with guard:
+            if worker_errors:
+                raise worker_errors[0]
         raise RuntimeError(label)
     def observe(name):
         try:return windows[name].evaluate_js(PROBE) or {}
         except Exception:return {}
     def display(n):
         with guard:return [dict(x) for x in responses if x['window']==n]
-    def step(name):save(root/(name+'.json'),{'step':name,'required_input':'native click; no DOM event dispatch'})
+    def step(name, window=None):
+        payload={'step':name,'pid':os.getpid(),'required_input':'native click; no DOM event dispatch'}
+        if window is not None:
+            payload['window_title']=window.title
+        save(root/(name+'.json'),payload)
     def monitor():
         try:
             for name in windows:
                 wait_for(lambda n=name:observe(n).get('ready'), 'missing ready region in '+name,75)
-            check(webview.renderer=='wkwebview','incorrect renderer');step('ready-click-OLD')
+            check(webview.renderer=='wkwebview','incorrect renderer')
+            windows['OLD'].show();step('ready-click-OLD',windows['OLD'])
             wait_for(lambda:display('OLD'),'OLD did not submit');old_state=wait_for(lambda:(x if (x:=observe('OLD')).get('expired') else None),'known expired state not visible')
             check(old_state['trusted']==1 and old_state['untrusted']==0 and not old_state['canClick'],'expired UI not disabled after trusted click')
             time.sleep(.65);after_stale=summary(services[0],tid);old_rpc=display('OLD')
             check(len(old_rpc)==1 and not old_rpc[0]['ok'] and old_rpc[0]['valid_payload'] and after_stale==preceding and not requests and not tool_spy.call_count,'stale POST changed a ledger or model/tool request')
             cases['stale']=dict(real_wkwebview=True,click_trusted=old_state['trusted'],rejected_posts=1,known_expired_post_count_after_observation=len(display('OLD'))-len(old_rpc),known_expired_enabled_button=False,
                               error_code=old_rpc[0]['code'],model_requests=0,tool_calls=0,new_tasks=0,new_reservations=0,initial_stale_read='previous real revision served once by fixture')
-            step('click-A');wait_for(lambda:started.is_set() and display('A'),'A did not win');step('click-B')
+            windows['A'].show();step('click-A',windows['A']);wait_for(lambda:started.is_set() and display('A'),'A did not win')
+            windows['B'].show();step('click-B',windows['B'])
             wait_for(lambda:display('B'),'B did not submit');check(len(display('A'))==len(display('B'))==1,'duplicate requests')
             a,b=display('A')[0],display('B')[0];check(a['ok'] and a['same_task'] and not b['ok'] and a['valid_payload'] and b['valid_payload'],'second-generation claims mismatch')
             views=[observe(n) for n in ('A','B')];check(all(v.get('trusted')==1 and v.get('untrusted')==0 for v in views),'missing trusted WK click in race')
@@ -115,8 +187,9 @@ def run(root):
             check(requests==[1275] and tool_spy.call_count==0 and ending['task_rows']==1 and ending['receipts']==[1,3,5] and ending['reservations'][-1]==[5,1275] and ending['claims']==2,'held quota or final receipt mismatch')
             cases['two_windows']=dict(trusted_clicks_each=[v['trusted'] for v in views],untrusted_clicks_each=[v['untrusted'] for v in views],attempts=2,winners=1,same_id=True,original_budget=2600,charged_before=125,held_unreceipted=1200,allowed_final=1275,model_requests=len(requests),tool_calls=tool_spy.call_count,reloaded_cursor=cursor,receipt_indices=ending['receipts'],history_messages=len(history),joined_text_matches=True)
             if detail is not None:
+                detail.window.show()
                 wait_for(detail.ready,'missing native verified budget display',70)
-                step('open-DETAILS-sync-and-materials')
+                step('open-DETAILS-sync-and-materials',detail.window)
                 cases['verified_scope_budget_and_material_states']=detail.finalize()
             save(root/'native-windows.json',dict(ok=True,renderer=webview.renderer,route='#/ai-chat',real_ui=True,input='trusted native UI clicks, not scripted DOM',frontend_fingerprint=fingerprint,synthetic='isolated settings and original model inputs, stale GET only',cases=cases))
         except Exception as e:

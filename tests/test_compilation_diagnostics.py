@@ -190,3 +190,39 @@ class DraftCompatibilityTests(DiagnosticsTests):
         self.assertFalse(result.get('automatic_allowed'))
         self.assertNotIn('approved', result)
         self.assertEqual(before, (manifest.read_bytes(), output.read_bytes()))
+
+    def test_empty_archive_ds_store_none_attempts_migrated_root_and_thread_start_failure(self):
+        from sjtu_learning_assistant.compilation_diagnostics import asr_snapshot_counts
+        empty_snap = catalog_snapshot(self.source, list((self.path,)), self.root / 'transcripts')
+        self.assertEqual(list(), empty_snap.get('findings'))
+
+        asr_root = self.root / 'asr'
+        jobs = asr_root / 'jobs'
+        jobs.mkdir(parents=True)
+        (jobs / '.DS_Store').write_bytes(b'finder')
+        valid_dir = jobs / ('a' * 16)
+        valid_dir.mkdir()
+        (valid_dir / 'job.json').write_text(json.dumps(dict(state='completed')), encoding='utf-8')
+        counts = asr_snapshot_counts(asr_root)
+        self.assertEqual(1, counts.get('total'))
+        self.assertEqual(1, counts.get('completed'))
+        self.assertEqual(0, counts.get('failed'))
+
+        marker = self.target / '99_System' / 'Course-Sync.json'
+        marker.parent.mkdir(parents=True)
+        marker.write_text(json.dumps(dict(
+            version=1,
+            source_root='/Users/other/Documents/SJTU Study',
+            quota=dict(day='2026-11-25', used=1),
+            items={'课件.pdf': dict(status='failed', attempts=None, diagnostic_checks=None, error='请求超时')},
+        )), encoding='utf-8')
+        migrated_snap = catalog_snapshot(self.source, list((self.path,)), self.root / 'transcripts')
+        self.assertEqual(1, len(migrated_snap.get('findings')))
+        self.assertEqual('request_outcome_unknown', migrated_snap['findings'][0]['code'])
+        self.assertEqual(0, migrated_snap['findings'][0]['attempts'])
+
+        cache = DiagnosticSnapshotCache()
+        with patch('threading.Thread.start', side_effect=RuntimeError('cannot start thread')):
+            with self.assertRaises(RuntimeError):
+                cache.snapshot(lambda: dict(readonly=True))
+        self.assertFalse(cache.running)

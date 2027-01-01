@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
-from sqlalchemy import Engine, func, inspect, literal, select, true, update
+from sqlalchemy import Engine, cast, func, inspect, null, select, true, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -436,9 +436,9 @@ class AITaskLedger:
                          AIUsageRecord.usage_status, AIUsageRecord.prompt_tokens,
                          AIUsageRecord.completion_tokens, AIUsageRecord.total_tokens)
         receipts = select(AITaskEvent.id.label('reservation_id'), AITaskEvent.payload,
-                          *(literal(None).label(col.key) for col in usage_columns)).where(
+                          *(cast(null(), col.type).label(col.key) for col in usage_columns)).where(
             AITaskEvent.task_id == task_id, AITaskEvent.kind == _CALL_RESERVATION,
-        ).union_all(select(literal(None), literal(None), *usage_columns).where(
+        ).union_all(select(cast(null(), AITaskEvent.id.type), cast(null(), AITaskEvent.payload.type), *usage_columns).where(
             AIUsageRecord.task_id == task_id,
         )).subquery()
         stmt = select(AITask.output_token_budget, AITask.charged_output_tokens.label('task_charge'),

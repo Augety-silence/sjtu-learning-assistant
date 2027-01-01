@@ -244,7 +244,7 @@ test("真实Gallery导出模块在根属性丢失时恢复CSS，子页按可见�
   const childSource=`import vm from "node:vm";
 import { createHash } from "node:crypto";import assert from "node:assert/strict";import {JSDOM} from ${JSON.stringify(join(root,"node_modules/jsdom/lib/api.js"))};let input="";for await(const chunk of process.stdin)input+=chunk;const {modules,main,probe,legacy,documents}=JSON.parse(input);const doms=[];
    async function start(html,offline){
-    const dom=new JSDOM(html,{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});doms.push(dom);
+    const dom=new JSDOM(html,{url:"file:///Users/student/Downloads/gallery.html",runScripts:"outside-only"});doms.push(dom);
     const w=dom.window;delete w.document.documentElement.dataset.uiRelease;
     w.ResizeObserver=class{observe(){}disconnect(){}};
     if(offline)w.__SJTU_GALLERY_DOCUMENTS__=documents;
@@ -295,7 +295,7 @@ test("宿主模块未启动时保留状态，错误与缺失根容器均给出�
  const resources={"tests/fixtures/product-gallery.html":{mime:"text/html",data:Buffer.from('<html><head></head><body><div id="root"></div></body></html>').toString("base64")}};
  let main="";
  vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:{},document:{open(){},write(html){main=html;},close(){}},resources,URL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
- const dom=new JSDOM(main,{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});
+ const dom=new JSDOM(main,{url:"file:///Users/student/Downloads/gallery.html",runScripts:"outside-only"});
  try{
   const d=dom.window.document,w=dom.window;
   assert.ok(d.querySelector('[role="status"]').textContent.includes("正在打开"));
@@ -342,7 +342,7 @@ test("全部真实HTML入口都由离线guard启用当前样式作用域，旧�
  const host={};let main="";
  vm.runInNewContext(runtimeSource+"\nruntime(resources);",{window:host,document:{open(){},write(html){main=html;},close(){}},resources,URL,Response,DOMException,Blob,TextDecoder,Uint8Array,atob});
  for(const path of pages){
-  const dom=new JSDOM(host.__SJTU_GALLERY_DOCUMENTS__[path],{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});
+  const dom=new JSDOM(host.__SJTU_GALLERY_DOCUMENTS__[path],{url:"file:///Users/student/Downloads/gallery.html",runScripts:"outside-only"});
   try{
    const w=dom.window,d=w.document;
    w.__SJTU_GALLERY_DOCUMENTS__=host.__SJTU_GALLERY_DOCUMENTS__;
@@ -371,7 +371,7 @@ test("file嵌套文档使用srcdoc继承宿主访问、保留hash，重开/卸�
  const instances=[];
  try{
   for(let i=0;i<2;i++){
-   const dom=new JSDOM(main,{url:"file:///Users/bytedance/Downloads/gallery.html",runScripts:"outside-only"});instances.push(dom);
+   const dom=new JSDOM(main,{url:"file:///Users/student/Downloads/gallery.html",runScripts:"outside-only"});instances.push(dom);
    const w=dom.window,d=w.document;
    w.__SJTU_GALLERY_DOCUMENTS__=host.__SJTU_GALLERY_DOCUMENTS__;
    w.__SJTU_GALLERY_RESOURCE_FETCH__=host.__SJTU_GALLERY_RESOURCE_FETCH__;

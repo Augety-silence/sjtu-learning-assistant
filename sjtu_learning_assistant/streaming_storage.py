@@ -344,4 +344,9 @@ def place_original(path, root, name, expected, policy, cloud):
         if os.name != 'nt':
             os.fsync(archived.fileno())
     sync_directory_chain(directory, Path(root))
-    return dict(file=path.name, sha256=expected, local_path=str(destination))
+    return dict(
+        file=path.name,
+        sha256=expected,
+        local_path=str(destination),
+        local_relative=destination.relative_to(Path(root)).as_posix(),
+    )

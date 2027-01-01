@@ -1228,6 +1228,78 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn('预算',result.content)
         self.assertEqual('max_steps',result.status)
 
+    def test_resumed_checkpoint_preserves_accepted_text_on_non_network_ai_error(self):
+        anchor = '第一阶段已经确认的结论。'
+        saved = []
+        requests = []
+
+        class RateLimitedClient:
+            def chat_completion(self, messages, **kwargs):
+                requests.append((messages, kwargs))
+                raise AIClassificationError('AI 请求受限或配额不足，请稍后重试。', category='rate_limit_or_quota')
+
+        control = SimpleNamespace(
+            output_resume={'text': anchor, 'continuations': 2},
+            save_output_checkpoint=lambda text, **meta: saved.append((text, meta['continuations'])),
+            check_request=lambda: None,
+        )
+        result = AgentLoop(RateLimitedClient(), self.registry, preset('list_courses')).run(
+            [{'role': 'user', 'content': '请详细解释课程要求'}],
+            user_text='请详细解释课程要求',
+            max_tokens=1000,
+            temperature=0,
+            steering_control=control,
+        )
+        self.assertTrue(result.content.startswith(anchor))
+        self.assertIn('AI 请求受限', result.content)
+        self.assertEqual('max_steps', result.status)
+        self.assertEqual((), result.tool_runs)
+        self.assertEqual(1, len(requests))
+        self.assertFalse(requests[0][1]['tools'])
+        self.assertEqual([(anchor, 3)], saved)
+
+        empty_control = SimpleNamespace(
+            output_resume={'text': '', 'continuations': 0,
+                           'evidence': {'schema': 1, 'source': 'local_course_catalog', 'items': [{'name': 'CS001'}]}},
+            save_output_checkpoint=lambda text, **meta: None,
+            check_request=lambda: None,
+        )
+        with self.assertRaises(AIClassificationError):
+            AgentLoop(RateLimitedClient(), self.registry, preset('list_courses')).run(
+                [{'role': 'user', 'content': '列出课程'}],
+                user_text='列出课程',
+                max_tokens=1000,
+                temperature=0,
+                steering_control=empty_control,
+            )
+
+    def test_continuation_history_slice_trims_leading_assistant_messages(self):
+        anchor = '这是已经生成的开头部分。'
+        messages = []
+        for i in range(4):
+            messages.append({'role': 'user', 'content': f'用户问题 {i}'})
+            messages.append({'role': 'assistant', 'content': f'助手回答 {i}'})
+        messages.append({'role': 'user', 'content': '当前长篇问题'})
+        client = ScriptedClient([{'content': anchor + '后续补充。', 'tool_calls': [],
+                                  'response_metadata': {'finish_reason': 'stop'}}])
+        control = SimpleNamespace(
+            output_resume={'text': anchor, 'continuations': 1},
+            save_output_checkpoint=lambda text, **meta: None,
+            check_request=lambda: None,
+        )
+        result = AgentLoop(client, self.registry, preset('list_courses')).run(
+            messages,
+            user_text='当前长篇问题',
+            max_tokens=500,
+            temperature=0,
+            steering_control=control,
+        )
+        self.assertEqual('completed', result.status)
+        sent_messages = client.requests[0][0]
+        self.assertEqual('system', sent_messages[0]['role'])
+        self.assertEqual('user', sent_messages[1]['role'])
+        self.assertEqual('用户问题 1', sent_messages[1]['content'])
+
 
     def test_non_retryable_and_exhausted_errors_surface_without_extra_calls(self) -> None:
         class FailingClient:

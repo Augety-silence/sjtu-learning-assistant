@@ -1802,5 +1802,740 @@ class DesktopSchedulerTests(unittest.TestCase):
         self.assertFalse(worker.is_alive(), "scheduler worker remained alive after stop and join")
 
 
+class IntegrationAuditRegressionTests(unittest.TestCase):
+    def test_ai_chat_stream_start_validates_skill_ids(self):
+        service = Mock()
+        service.ai_chat_stream_start.return_value = {"task": {"id": "task-1"}}
+        bridge = DesktopBridge(service)
+
+        valid = bridge.invoke(
+            "ai_chat_stream_start",
+            {
+                "session_id": "session-1",
+                "content": "你好",
+                "skill_ids": ["course-knowledge", " u-abc123 "],
+            },
+        )
+        self.assertTrue(valid["ok"])
+        service.ai_chat_stream_start.assert_called_once_with(
+            "session-1",
+            "你好",
+            "auto",
+            "standard",
+            None,
+            None,
+            None,
+            skill_ids=["course-knowledge", "u-abc123"],
+        )
+
+        service.ai_chat_stream_start.reset_mock()
+        empty = bridge.invoke(
+            "ai_chat_stream_start",
+            {"session_id": "session-1", "content": "你好", "skill_ids": []},
+        )
+        self.assertTrue(empty["ok"])
+        service.ai_chat_stream_start.assert_called_once_with(
+            "session-1", "你好", "auto", "standard", None, None, None
+        )
+
+        for bad_skill_ids in (
+            "bad",
+            123,
+            [123],
+            [""],
+            ["   "],
+            ["bad\x00id"],
+            ["x" * 41],
+            [f"s-{i}" for i in range(21)],
+        ):
+            with self.subTest(skill_ids=bad_skill_ids):
+                service.ai_chat_stream_start.reset_mock()
+                response = bridge.invoke(
+                    "ai_chat_stream_start",
+                    {"session_id": "session-1", "content": "你好", "skill_ids": bad_skill_ids},
+                )
+                self.assertFalse(response["ok"])
+                self.assertEqual("operation_failed", response["error"]["code"])
+                service.ai_chat_stream_start.assert_not_called()
+
+    def test_bridge_lazy_service_singletons_are_thread_safe(self):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        class SlowFake:
+            init_count = 0
+            lock = threading.Lock()
+
+            def __init__(self, *args, **kwargs):
+                time.sleep(0.01)
+                with type(self).lock:
+                    type(self).init_count += 1
+
+            def dispatch(self, *args, **kwargs):
+                return {"ok": True}
+
+            def pending(self):
+                return {"items": []}
+
+            def status(self):
+                return {"connected": False}
+
+            def has_login(self):
+                return False
+
+            def academic_records(self):
+                return {"items": []}
+
+        class FakeFacilities(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeShuiyuan(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeMarket(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeJAccount(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeJAccountContent(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeCampusSSO(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        service = FakeService()
+        service.engine = Mock()
+        timetable = SimpleNamespace(jaccount=None)
+        bridge = DesktopBridge(service, timetable_service=timetable)
+
+        workers = 6
+        with (
+            patch("sjtu_learning_assistant.campus_facilities.validate"),
+            patch("sjtu_learning_assistant.campus_facilities.CampusFacilitiesService", FakeFacilities),
+            patch("sjtu_learning_assistant.shuiyuan.validate"),
+            patch("sjtu_learning_assistant.shuiyuan.ShuiyuanService", FakeShuiyuan),
+            patch("sjtu_learning_assistant.market_link.MarketSetup", FakeMarket),
+            patch("desktop_app.JAccountService", FakeJAccount),
+            patch("desktop_app.JAccountContent", FakeJAccountContent),
+            patch("desktop_app.CampusSSOService", FakeCampusSSO),
+        ):
+            def run_concurrent(action, payload):
+                barrier = threading.Barrier(workers)
+
+                def call(_):
+                    barrier.wait(timeout=5)
+                    return bridge.invoke(action, payload)
+
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results = list(pool.map(call, range(workers)))
+                self.assertTrue(all(item["ok"] for item in results), results)
+
+            run_concurrent("campus_facilities_query", {"action": "rooms"})
+            run_concurrent("shuiyuan_status", {})
+            run_concurrent("market_pending", {})
+            run_concurrent("jaccount_academics", {})
+            run_concurrent("campus_sso_status", {})
+
+        self.assertEqual(1, FakeFacilities.init_count)
+        self.assertEqual(1, FakeShuiyuan.init_count)
+        self.assertEqual(1, FakeMarket.init_count)
+        self.assertEqual(1, FakeJAccount.init_count)
+        self.assertEqual(1, FakeJAccountContent.init_count)
+        self.assertEqual(1, FakeCampusSSO.init_count)
+        self.assertIs(timetable.jaccount, bridge._jaccount)
+
+    def test_bridge_new_without_init_initializes_service_lock_and_lazy_getters_concurrently(self):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        class SlowFake:
+            init_count = 0
+            lock = threading.Lock()
+
+            def __init__(self, *args, **kwargs):
+                time.sleep(0.01)
+                with type(self).lock:
+                    type(self).init_count += 1
+
+            def dispatch(self, *args, **kwargs):
+                return {"ok": True}
+
+            def pending(self):
+                return {"items": []}
+
+            def status(self):
+                return {"connected": False}
+
+            def has_login(self):
+                return False
+
+            def academic_records(self):
+                return {"items": []}
+
+        class FakeFacilities(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeShuiyuan(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeMarket(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeJAccount(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeJAccountContent(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        class FakeCampusSSO(SlowFake):
+            init_count = 0
+            lock = threading.Lock()
+
+        workers = 6
+        bare_bridge = DesktopBridge.__new__(DesktopBridge)
+        lock_barrier = threading.Barrier(workers)
+
+        def acquire_lock(_):
+            lock_barrier.wait(timeout=5)
+            return bare_bridge._service_lock()
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            locks = list(pool.map(acquire_lock, range(workers)))
+        self.assertEqual(1, len({id(lock) for lock in locks}))
+        self.assertIs(locks[0], bare_bridge._service_init_lock)
+
+        service = FakeService()
+        service.engine = Mock()
+        bridge = DesktopBridge.__new__(DesktopBridge)
+        bridge._service = service
+        bridge._campus_service = lambda: Mock()
+        bridge._timetable = SimpleNamespace(jaccount=None)
+
+        with (
+            patch("sjtu_learning_assistant.campus_facilities.validate"),
+            patch("sjtu_learning_assistant.campus_facilities.CampusFacilitiesService", FakeFacilities),
+            patch("sjtu_learning_assistant.shuiyuan.validate"),
+            patch("sjtu_learning_assistant.shuiyuan.ShuiyuanService", FakeShuiyuan),
+            patch("sjtu_learning_assistant.market_link.MarketSetup", FakeMarket),
+            patch("desktop_app.JAccountService", FakeJAccount),
+            patch("desktop_app.JAccountContent", FakeJAccountContent),
+            patch("desktop_app.CampusSSOService", FakeCampusSSO),
+        ):
+            def run_concurrent(fn):
+                barrier = threading.Barrier(workers)
+
+                def call(_):
+                    barrier.wait(timeout=5)
+                    return fn()
+
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    return list(pool.map(call, range(workers)))
+
+            self.assertTrue(all(item["ok"] for item in run_concurrent(lambda: bridge._campus_facilities_query({"action": "rooms"}))))
+            self.assertTrue(all(item["ok"] for item in run_concurrent(lambda: bridge._shuiyuan("status", {}))))
+            self.assertTrue(all("items" in item for item in run_concurrent(lambda: bridge._market_action("pending", {}))))
+            self.assertEqual(1, len({id(item) for item in run_concurrent(bridge._jaccount_service)}))
+            self.assertEqual(1, len({id(item) for item in run_concurrent(bridge._campus_sso_service)}))
+            self.assertEqual(1, len({id(item) for item in run_concurrent(bridge._jaccount_contents)}))
+
+        self.assertEqual(1, FakeFacilities.init_count)
+        self.assertEqual(1, FakeShuiyuan.init_count)
+        self.assertEqual(1, FakeMarket.init_count)
+        self.assertEqual(1, FakeJAccount.init_count)
+        self.assertEqual(1, FakeJAccountContent.init_count)
+        self.assertEqual(1, FakeCampusSSO.init_count)
+        self.assertIs(bridge._timetable.jaccount, bridge._jaccount)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX signal handler test")
+    def test_shutdown_signal_handler_avoids_logging_inside_signal_handler(self):
+        import signal
+        from desktop_app import _install_shutdown_signal_handlers
+
+        window = SimpleNamespace(destroy=Mock())
+        scheduled = []
+        app = SimpleNamespace(isRunning=lambda: True, terminate_=Mock())
+        appkit = SimpleNamespace(NSApplication=SimpleNamespace(sharedApplication=lambda: app))
+        app_helper = SimpleNamespace(callAfter=lambda callback, *args: scheduled.append((callback, args)))
+
+        with (
+            patch("desktop_app.sys.platform", "darwin"),
+            patch.dict(
+                "sys.modules",
+                AppKit=appkit,
+                PyObjCTools=SimpleNamespace(AppHelper=app_helper),
+            ),
+            patch("desktop_app.LOGGER") as logger,
+        ):
+            restore = _install_shutdown_signal_handlers(window)
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+                logger.info.assert_not_called()
+                self.assertEqual(1, len(scheduled))
+                callback, args = scheduled[0]
+                callback(*args)
+                logger.info.assert_called_once()
+                app.terminate_.assert_called_once_with(None)
+            finally:
+                restore()
+            logger.info.assert_called_once()
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX SIGTERM signal delivery test")
+    def test_run_desktop_app_graceful_shutdown_on_sigterm(self):
+        import signal
+        from contextlib import nullcontext
+        from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
+
+        with tempfile.TemporaryDirectory(prefix="sjtu-sigterm-test-") as directory:
+            static_index = Path(directory) / "index.html"
+            static_index.write_text("<html></html>", encoding="utf-8")
+            engine = Mock()
+            engine.dialect.name = "postgresql"
+            dashboard, learning, scheduler, backup_manager = Mock(), Mock(), Mock(), Mock()
+            dashboard.settings_store.load.return_value = SimpleNamespace(mail_account="synthetic")
+            window = SimpleNamespace(
+                uid="sigterm-window",
+                evaluate_js=Mock(),
+                destroy=Mock(),
+                events=SimpleNamespace(closing=[]),
+            )
+
+            def start_and_signal(*_args, **_kwargs):
+                os.kill(os.getpid(), signal.SIGTERM)
+
+            webview = SimpleNamespace(
+                create_window=Mock(return_value=window),
+                start=Mock(side_effect=start_and_signal),
+            )
+            before_sigterm = signal.getsignal(signal.SIGTERM)
+            before_sigint = signal.getsignal(signal.SIGINT)
+            broker_patch = (
+                nullcontext()
+                if isinstance(CampusWebBroker.start, Mock)
+                else patch.object(CampusWebBroker, "start", return_value=Mock())
+            )
+
+            with (
+                patch("desktop_app.APP_SUPPORT_DIR", Path(directory).resolve()),
+                patch("desktop_app.sys.platform", "linux"),
+                patch.dict("sys.modules", dict(webview=webview)),
+                patch("desktop_app.STATIC_INDEX", static_index),
+                patch("desktop_app._configure_desktop_logging"),
+                patch("desktop_app._install_macos_native_file_drop_hook"),
+                patch("desktop_app._install_macos_background_lifecycle"),
+                patch("desktop_app._install_recording_asr_quit_guard"),
+                patch("desktop_app.create_database_engine", return_value=engine),
+                patch("desktop_app.DashboardService", return_value=dashboard),
+                patch("desktop_app.DesktopLearningService", return_value=learning),
+                patch("desktop_app.BackupManager", return_value=backup_manager),
+                patch("desktop_app.DiagnosticBundleService"),
+                patch("desktop_app.DesktopBridge"),
+                broker_patch,
+                patch("desktop_app.TimetableService"),
+                patch("desktop_app.DesktopScheduler", return_value=scheduler),
+            ):
+                code = run_desktop_app()
+
+            self.assertEqual(0, code)
+            window.destroy.assert_called_once_with()
+            dashboard.close.assert_called_once_with()
+            learning.close.assert_called_once_with()
+            scheduler.stop.assert_called_once_with()
+            engine.dispose.assert_called_once_with()
+            self.assertIs(before_sigterm, signal.getsignal(signal.SIGTERM))
+            self.assertIs(before_sigint, signal.getsignal(signal.SIGINT))
+
+    def test_ai_chat_sessions_and_stream_start_failure_cleanup(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from sjtu_learning_assistant.ai_tasks import AITaskLedger
+        from sjtu_learning_assistant.chat_steering import ChatSteeringControl, create_chat_task
+        from sjtu_learning_assistant.dashboard_service import DashboardService
+        from sjtu_learning_assistant.desktop_database import bootstrap_sqlite
+        from sjtu_learning_assistant.local_settings import SettingsStore
+        from sjtu_learning_assistant.models import AITask
+        from sjtu_learning_assistant.sensitive_config import SensitiveConfigVault
+
+        with tempfile.TemporaryDirectory(prefix="sjtu-chat-audit-test-") as directory:
+            root = Path(directory)
+            engine = create_engine(f"sqlite:///{root / 'app.db'}")
+            bootstrap_sqlite(engine)
+            settings = SettingsStore(root / "settings.json")
+            settings.update({"ai_key_saved": True})
+            dashboard = DashboardService(
+                engine,
+                archive_root=root / "archive",
+                settings_store=settings,
+                ai_key_loader=lambda: "synthetic",
+            )
+            try:
+                session_id = dashboard.ai_chat_new("deepseek-chat", "standard", "general")["id"]
+                task, original_id = create_chat_task(
+                    dashboard.ai_tasks,
+                    {"page_id": "ai-chat"},
+                    session_id,
+                    "请总结重点。",
+                    "deepseek-chat",
+                    [],
+                )
+                task_id = task["task"]["id"]
+                dashboard.ai_tasks.claim_execution(task_id)
+                dashboard.ai_tasks.start(task_id)
+                call_index, allowed = dashboard.ai_tasks.reserve_call(task_id, 400)
+                dashboard.ai_tasks.record_call(
+                    task_id,
+                    call_index,
+                    model="deepseek-chat",
+                    requested_output_tokens=allowed,
+                    response={"usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}},
+                )
+                owner = dashboard.ai_tasks.execution_owner(task_id)
+                control = ChatSteeringControl(dashboard.ai_tasks, task_id, session_id, original_id)
+                control.configure_output_checkpoint(
+                    execution_id=owner["execution_id"],
+                    model="deepseek-chat",
+                    depth="standard",
+                    vault=SensitiveConfigVault(),
+                )
+                control.save_output_checkpoint("已有第一段输出。", continuations=1)
+                real_alive = dashboard.ai_tasks._owner_alive
+                with patch.object(
+                    AITaskLedger,
+                    "_owner_alive",
+                    staticmethod(lambda payload: False if payload == owner else real_alive(payload)),
+                ):
+                    dashboard.ai_tasks.release_execution(task_id)
+
+                    # A-08: sidebar sessions list must not report dead-owner tasks as running.
+                    sessions_listing = dashboard.ai_chat_sessions()
+                    self.assertEqual(1, len(sessions_listing["items"]))
+                    self.assertNotEqual("running", sessions_listing["items"][0]["task_state"])
+
+                    # Still resumable after recovery; now fail between claim and launch (A-04).
+                    session_state = dashboard.ai_chat_session(session_id)
+                    revision = session_state["resumable_output_revision"]
+                    self.assertIsNotNone(revision)
+
+                    with patch.object(dashboard.ai_tasks, "get", side_effect=RuntimeError("boom")):
+                        with self.assertRaises(RuntimeError):
+                            dashboard.ai_chat_stream_start(
+                                session_id,
+                                "继续",
+                                resume_task_id=task_id,
+                                resume_revision=revision,
+                            )
+
+                new_owner = dashboard.ai_tasks.execution_owner(task_id)
+                self.assertIsNotNone(new_owner)
+                self.assertFalse(AITaskLedger._owner_alive(new_owner))
+                with Session(engine) as session:
+                    row = session.get(AITask, task_id)
+                    self.assertIsNotNone(row)
+                    self.assertEqual("failed", row.status)
+            finally:
+                dashboard.close()
+                engine.dispose()
+
+    def test_local_foundation_ready_accepts_original_archive_local_paths(self):
+        from datetime import datetime, timezone
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from sjtu_learning_assistant.course_markdown_sync import CourseMarkdownSync
+        from sjtu_learning_assistant.current_term_markdown import (
+            CONVERSION_REVISION,
+            SOURCE,
+            file_fingerprint,
+            version_of,
+        )
+        from sjtu_learning_assistant.dashboard_service import DashboardService
+        from sjtu_learning_assistant.desktop_database import bootstrap_sqlite
+        from sjtu_learning_assistant.local_settings import LocalSettings, SettingsStore
+        from sjtu_learning_assistant.models import Course, CourseFile, SyncState
+
+        with tempfile.TemporaryDirectory(prefix="sjtu-b03-test-") as directory:
+            root = Path(directory).resolve()
+            archive_root = root / "archive"
+            archive_root.mkdir()
+            engine = create_engine(f"sqlite:///{root / 'app.db'}")
+            bootstrap_sqlite(engine)
+            settings_store = SettingsStore(root / "settings.json")
+            settings_store.update({"archive_root": str(archive_root)})
+            dashboard = DashboardService(engine, archive_root=archive_root, settings_store=settings_store)
+            try:
+                relative = "学习助手原件/hash0/slides_0.pptx"
+                pptx_file = archive_root / relative
+                pptx_file.parent.mkdir(parents=True, exist_ok=True)
+                pptx_file.write_bytes(b"pptx-placeholder")
+                md_relative = "Knowledge Markdown/Current Term/Documents/key0/doc.md"
+                md_file = archive_root / md_relative
+                md_file.parent.mkdir(parents=True, exist_ok=True)
+                md_file.write_text("# Slide Notes\n\nContent\n", encoding="utf-8")
+
+                with Session(engine) as session, session.begin():
+                    course = Course(
+                        source_id="course-0",
+                        name="Course 0",
+                        term_name="2026-2027 Fall",
+                        raw_data={"term": {"name": "2026-2027 Fall"}},
+                    )
+                    session.add(course)
+                    session.flush()
+                    cf = CourseFile(
+                        source_id="file-0",
+                        course_id=course.id,
+                        display_name="slides_0.pptx",
+                        filename="slides_0.pptx",
+                        size=120 * 1024 * 1024,
+                        local_path=str(pptx_file),
+                        download_status="downloaded",
+                        downloaded_size=120 * 1024 * 1024,
+                        last_seen_at=datetime.now(timezone.utc),
+                    )
+                    session.add(cf)
+                    session.flush()
+                    fp = file_fingerprint(pptx_file)
+                    md_fp = file_fingerprint(md_file)
+                    job = {
+                        "schema": 1,
+                        "root": str(archive_root),
+                        "key": "key0",
+                        "source_id": cf.source_id,
+                        "version": version_of(cf),
+                        "state": "complete",
+                        "originally_downloaded": False,
+                        "original_policy": "local",
+                        "original_archive": {
+                            "local_path": str(pptx_file),
+                            "sha256": fp["sha256"],
+                        },
+                        "temporary_fingerprint": {"size": fp["size"], "sha256": fp["sha256"]},
+                        "md_path": md_relative,
+                        "md_fingerprint": md_fp,
+                        "assets": {},
+                        "conversion_revision": CONVERSION_REVISION,
+                    }
+                    session.add(
+                        SyncState(
+                            source=SOURCE,
+                            resource="key0",
+                            cursor=json.dumps(job, ensure_ascii=False),
+                            status="idle",
+                        )
+                    )
+
+                self.assertTrue(
+                    dashboard._local_foundation_ready(archive_root, relative),
+                    "expected _local_foundation_ready=True for absolute original_archive.local_path",
+                )
+
+                # Also verify _local_foundation_ready handles root-relative original_archive.local_path
+                relative_row = {
+                    "state": "complete",
+                    "originally_downloaded": False,
+                    "original_archive": {"local_path": relative},
+                }
+                with patch(
+                    "sjtu_learning_assistant.current_term_markdown.ready_records",
+                    return_value=[relative_row],
+                ):
+                    self.assertTrue(
+                        dashboard._local_foundation_ready(archive_root, relative),
+                        "expected _local_foundation_ready=True for root-relative original_archive.local_path",
+                    )
+
+                # Also verify cross-device original_archive.local_relative succeeds when local_path points elsewhere
+                cross_device_row = {
+                    "state": "complete",
+                    "originally_downloaded": False,
+                    "original_archive": {
+                        "local_path": f"/Users/other/Archive/{relative}",
+                        "local_relative": relative,
+                    },
+                }
+                with patch(
+                    "sjtu_learning_assistant.current_term_markdown.ready_records",
+                    return_value=[cross_device_row],
+                ):
+                    self.assertTrue(
+                        dashboard._local_foundation_ready(archive_root, relative),
+                        "expected _local_foundation_ready=True for cross-device original_archive.local_relative",
+                    )
+
+                normalized_relative_row = {
+                    "state": "complete",
+                    "originally_downloaded": False,
+                    "original_archive": {
+                        "local_path": f"/Users/other/Archive/{relative}",
+                        "local_relative": f"./{relative}",
+                    },
+                }
+                with patch(
+                    "sjtu_learning_assistant.current_term_markdown.ready_records",
+                    return_value=[normalized_relative_row],
+                ):
+                    self.assertTrue(
+                        dashboard._local_foundation_ready(archive_root, relative),
+                        "expected _local_foundation_ready=True when local_relative normalizes to target",
+                    )
+
+                mismatched_cross_device_row = {
+                    "state": "complete",
+                    "originally_downloaded": False,
+                    "original_archive": {
+                        "local_path": f"/Users/other/Archive/{relative}",
+                        "local_relative": "学习助手原件/other/other.pptx",
+                    },
+                }
+                with patch(
+                    "sjtu_learning_assistant.current_term_markdown.ready_records",
+                    return_value=[mismatched_cross_device_row],
+                ):
+                    self.assertFalse(
+                        dashboard._local_foundation_ready(archive_root, relative),
+                        "expected _local_foundation_ready=False when neither local_relative nor local_path matches",
+                    )
+
+                # Verify CourseMarkdownSync retains oversize PPTX instead of failing.
+                manifest_path = archive_root / "Knowledge Markdown" / "99_System" / "Course-Sync.json"
+                manifest_path.parent.mkdir(parents=True, exist_ok=True)
+                manifest_path.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "source_root": str(archive_root),
+                            "items": {},
+                            "quota": {"day": "2026-11-14", "used": 0},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                sync_worker = CourseMarkdownSync(
+                    lambda: LocalSettings(
+                        archive_root=str(archive_root),
+                        ai_enabled=True,
+                        ai_key_saved=True,
+                        course_markdown_enabled=True,
+                        course_markdown_daily_calls=100,
+                    ),
+                    lambda: [pptx_file],
+                    Mock(),
+                    foundation_ready=dashboard._local_foundation_ready,
+                )
+                with patch("sjtu_learning_assistant.course_markdown_sync.MAX_SOURCE_BYTES", 5):
+                    sync_worker.run_once()
+                status = sync_worker.status()
+                self.assertEqual(1, status["retained"])
+                self.assertEqual(0, status["failed"])
+                self.assertEqual([], status["issue_items"])
+            finally:
+                dashboard.close()
+                engine.dispose()
+
+    def test_download_cloud_course_original_normalizes_naive_and_aware_timestamps(self):
+        from datetime import datetime, timezone
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from sjtu_learning_assistant.cloud_storage import CloudIntegrityError
+        from sjtu_learning_assistant.dashboard_service import DashboardService
+        from sjtu_learning_assistant.desktop_database import bootstrap_sqlite
+        from sjtu_learning_assistant.models import Course, CourseFile
+
+        with tempfile.TemporaryDirectory(prefix="sjtu-b06-test-") as directory:
+            root = Path(directory)
+            engine = create_engine(f"sqlite:///{root / 'app.db'}")
+            bootstrap_sqlite(engine)
+            dashboard = DashboardService(engine, archive_root=root / "archive")
+            try:
+                backed_up = datetime(2026, 5, 1, 8, 0, 0, tzinfo=timezone.utc)
+                naive_updated = datetime(2026, 5, 1, 10, 0, 0)
+                aware_same = datetime(2026, 5, 1, 10, 0, 0, tzinfo=timezone.utc)
+                aware_newer = datetime(2026, 5, 1, 11, 0, 0, tzinfo=timezone.utc)
+
+                with Session(engine) as session, session.begin():
+                    course = Course(
+                        source_id="c-1",
+                        name="Course 1",
+                        term_name="2026-2027 Fall",
+                        raw_data={},
+                    )
+                    session.add(course)
+                    session.flush()
+                    record = CourseFile(
+                        source_id="f-1",
+                        course_id=course.id,
+                        display_name="notes.pdf",
+                        filename="notes.pdf",
+                        size=1024,
+                        source_updated_at=aware_same,
+                        downloaded_source_updated_at=naive_updated,
+                        cloud_path="2026/Course 1/notes.pdf",
+                        cloud_size=1024,
+                        cloud_backed_up_at=backed_up,
+                        download_sha256="a" * 64,
+                        is_active=True,
+                        hidden=False,
+                        last_seen_at=backed_up,
+                    )
+                    session.add(record)
+                    session.flush()
+                    record_id = record.id
+
+                with Session(engine) as session:
+                    record = session.get(CourseFile, record_id)
+                    session.expunge(record)
+
+                fake_provider = Mock()
+                fake_provider.__enter__ = Mock(return_value=fake_provider)
+                fake_provider.__exit__ = Mock(return_value=False)
+
+                # Simulate fresh row having mixed naive downloaded_source_updated_at and aware source_updated_at.
+                with (
+                    patch.object(dashboard, "_cloud_segments", return_value=("2026", "Course 1", "notes.pdf")),
+                    patch.object(dashboard, "_cloud_provider", return_value=fake_provider),
+                    patch(
+                        "sjtu_learning_assistant.streaming_storage.receive_cloud_original",
+                        return_value={"ok": True},
+                    ) as receive_mock,
+                ):
+                    orig_get = Session.get
+
+                    def get_mixed(sess, model, ident, **kw):
+                        obj = orig_get(sess, model, ident, **kw)
+                        if obj is not None and model is CourseFile:
+                            obj.downloaded_source_updated_at = naive_updated
+                            obj.source_updated_at = aware_same
+                        return obj
+
+                    with patch.object(Session, "get", get_mixed):
+                        res = dashboard._download_cloud_course_original(record, root / "dl", lambda: False)
+                    self.assertEqual({"ok": True}, res)
+                    receive_mock.assert_called_once()
+
+                    def get_mismatched(sess, model, ident, **kw):
+                        obj = orig_get(sess, model, ident, **kw)
+                        if obj is not None and model is CourseFile:
+                            obj.downloaded_source_updated_at = naive_updated
+                            obj.source_updated_at = aware_newer
+                        return obj
+
+                    with patch.object(Session, "get", get_mismatched):
+                        with self.assertRaises(CloudIntegrityError):
+                            dashboard._download_cloud_course_original(record, root / "dl", lambda: False)
+            finally:
+                dashboard.close()
+                engine.dispose()
+
+
 if __name__ == "__main__":
     unittest.main()

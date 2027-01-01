@@ -24,8 +24,52 @@ def docx_fixture():
     return office_preview(stream.getvalue(),'页面和表格测试.docx')
 
 
+def pdf_fixture():
+    lines = [
+        'Market Research Summary and Field Analysis',
+        'Market segment positioning, survey metrics, and market demand.',
+        'This synthetic market document verifies PDF text layer and canvas rendering.',
+    ] + [f'Row {i}: market indicator sample data value {i * 17} for preview.' for i in range(1, 28)]
+    ops = ['0.15 0.25 0.45 RG 2 w 36 36 540 720 re S', '0.93 0.95 0.98 rg 54 680 504 54 re f', '0 0 0 rg']
+    y = 720
+    for idx, line in enumerate(lines):
+        size = 18 if idx == 0 else 12
+        ops.append(f'BT /F1 {size} Tf 54 {y} Td ({line}) Tj ET')
+        y -= 22
+    stream = '\n'.join(ops).encode('ascii')
+    objects = [
+        b'<< /Type /Catalog /Pages 2 0 R >>',
+        b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+        b'<< /Length %d >>\nstream\n' % len(stream) + stream + b'\nendstream',
+        b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    out = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f'{n} 0 obj\n'.encode('ascii') + body + b'\nendobj\n'
+    xref = len(out)
+    out += f'xref\n0 {len(objects) + 1}\n0000000000 65535 f \n'.encode('ascii')
+    for off in offsets:
+        out += f'{off:010d} 00000 n \n'.encode('ascii')
+    out += f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode('ascii')
+    return {'kind': 'pdf', 'name': '市场调研合成样本.pdf', 'data_url': 'data:application/pdf;base64,' + base64.b64encode(bytes(out)).decode('ascii')}
+
+
+def pptx_fixture():
+    from pptx import Presentation
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[1])
+    slide.shapes.title.text = '索引结构与检索'
+    slide.placeholders[1].text = '聚集索引与非聚集索引对比。\nB+树索引结构支持范围查询。'
+    stream = io.BytesIO()
+    prs.save(stream)
+    return office_preview(stream.getvalue(), '索引结构合成样本.pptx')
+
+
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('html',type=Path);parser.add_argument('--result',type=Path,required=True);parser.add_argument('--screenshots',type=Path,required=True);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('html',type=Path);parser.add_argument('--result',type=Path,required=True);parser.add_argument('--screenshots',type=Path,required=True);parser.add_argument('--study-root',type=Path,default=None);args=parser.parse_args()
     window=webview.create_window('文档合并修正验收',args.html.resolve().as_uri(),width=1000,height=820)
     result={'ok':False,'checks':[]}
     def wait_for(script,timeout=40):
@@ -99,10 +143,17 @@ def main():
                     assert window.evaluate_js('document.querySelector(".v2-file-path-up").disabled')
                     window.evaluate_js('window.previewTest.showUI()');threading.Event().wait(.1)
             window.resize(1000,820);window.evaluate_js('document.documentElement.dataset.theme="light"')
-            study=Path('/Users/bytedance/Documents/SJTU Study/2026-2027 Fall')
-            pdf=study/'市场调研分析/其他/Section 3-1.pdf'
-            ppt=study/'数据库原理与系统/其他/2+索引结构1.pptx'
-            cases=[('pdf',{'kind':'pdf','name':pdf.name,'data_url':'data:application/pdf;base64,'+base64.b64encode(pdf.read_bytes()).decode()},'market'),('docx',docx_fixture(),'market'),('pptx',office_preview(ppt.read_bytes(),ppt.name),'索引'),('text',{'kind':'text','name':'字幕和正文注意力测试.md','text':'# 索引测试\n\n索引内容与索引定位。'},'索引')]
+            pdf_case=None;ppt_case=None
+            if args.study_root is not None:
+                pdf=args.study_root/'市场调研分析/其他/Section 3-1.pdf'
+                ppt=args.study_root/'数据库原理与系统/其他/2+索引结构1.pptx'
+                if pdf.is_file():
+                    pdf_case={'kind':'pdf','name':pdf.name,'data_url':'data:application/pdf;base64,'+base64.b64encode(pdf.read_bytes()).decode()}
+                if ppt.is_file():
+                    ppt_case=office_preview(ppt.read_bytes(),ppt.name)
+            if pdf_case is None:pdf_case=pdf_fixture()
+            if ppt_case is None:ppt_case=pptx_fixture()
+            cases=[('pdf',pdf_case,'market'),('docx',docx_fixture(),'market'),('pptx',ppt_case,'索引'),('text',{'kind':'text','name':'字幕和正文注意力测试.md','text':'# 索引测试\n\n索引内容与索引定位。'},'索引')]
             themed_cases = [(kind,payload,query,theme) for theme in ('light','dark') for kind,payload,query in cases]
             for kind,payload,query,theme in themed_cases:
                 window.evaluate_js('document.documentElement.dataset.theme='+json.dumps(theme))
@@ -142,5 +193,5 @@ def main():
         except Exception as exc:result['error']=str(exc);screenshot('failure')
         finally:window.destroy()
     webview.start(run,gui='cocoa',private_mode=True)
-    args.result.parent.mkdir(parents=True,exist_ok=True);args.result.write_text(json.dumps(result,ensure_ascii=False,indent=2));print(json.dumps({'ok':result['ok'],'checks':len(result['checks']),'error':result.get('error')}));return 0 if result['ok'] else 1
+    args.result.parent.mkdir(parents=True,exist_ok=True);args.result.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps({'ok':result['ok'],'checks':len(result['checks']),'error':result.get('error')}));return 0 if result['ok'] else 1
 if __name__=='__main__':raise SystemExit(main())

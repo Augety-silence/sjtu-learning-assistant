@@ -1205,6 +1205,8 @@ class AgentLoop:
         # 每段仅回送任务上下文及一个尾锚；不把一长串历史续写提示再次送入模型。
         history = [dict(m) for m in messages if m.get('role') in ('user', 'assistant')
                    and type(m.get('content')) is str][-8:]
+        while history and history[0].get('role') != 'user':
+            history.pop(0)
         if not history or history[-1].get('role') != 'user' or history[-1]['content'] != original:
             history.append({'role': 'user', 'content': original})
         system = {'role': 'system', 'content': self.system_prompt[:10_000] + '\n本轮仅续写正文，不使用工具，不声称完成任何外部操作。'}
@@ -1234,7 +1236,8 @@ class AgentLoop:
                           {'role': 'user', 'content': '从上面的正文末尾直接接着写，只补尚未完成的部分；不重抄、不调用工具，完成后直接结束。'}]
                 if evidence is not None and not tail:
                     prompt = [system, *history]
-                while len(prompt) > 4 and sum(len(m['content']) for m in prompt) > CONTEXT_CHAR_BUDGET - 1000:
+                while len(prompt) > 4 and (sum(len(m['content']) for m in prompt) > CONTEXT_CHAR_BUDGET - 1000
+                                           or prompt[1].get('role') != 'user'):
                     del prompt[1]
                 if event_callback:
                     event_callback('status', {'state': 'continuing', 'part': used + 1, 'max_parts': ceiling + 1})
@@ -1257,6 +1260,8 @@ class AgentLoop:
                 return partial('该段输出持续重复，未提交重复内容。')
             except AIClassificationError as exc:
                 if exc.category not in {'network', 'timeout'}:
+                    if text.strip():
+                        return partial(RETRY_REASONS.get(exc.category) or str(exc)[:120])
                     raise
                 msg = getattr(exc, 'partial_response', None) or {}
                 reason = 'interrupted'

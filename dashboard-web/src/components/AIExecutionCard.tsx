@@ -81,9 +81,10 @@ export function liveStepText({
     return hasTools ? "正在规划下一步…" : "请求已发送，正在等待 Agent 返回";
   }
   const waited = waitedMs === null ? 0 : Math.floor(waitedMs / 1000);
-  const step = status.step && status.step > 1
-    ? `（第 ${status.step} 步${status.step_limit ? `，检索上限 ${status.step_limit} 步` : ""}）`
-    : "";
+  const step =
+    status.step && status.step > 1
+      ? `（第 ${status.step} 步${status.step_limit ? `，检索上限 ${status.step_limit} 步` : ""}）`
+      : "";
   if (status.state === "long_thread") return `正在继续检索新资料${step}`;
   if (status.state === "output_loop_blocked") return "检测到重复输出，正在纠正";
   if (status.state === "recovering") return "已接收调整，继续执行";

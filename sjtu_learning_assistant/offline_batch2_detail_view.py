@@ -13,13 +13,38 @@ if(!window.__batch2Input){window.__batch2Input={sync:0,details:0,untrusted:0};
  document.addEventListener('click',e=>{const b=e.target.closest?.('button,summary');if(!b)return;
  const n=b.getAttribute('aria-label')==='同步模块'?'sync':(b.tagName==='SUMMARY' && b.textContent.includes('逐项查看原件与 MD 状态')?'details':null);
  if(n){if(e.isTrusted)window.__batch2Input[n]++;else window.__batch2Input.untrusted++;}},true);}
-const visible=e=>e && e.getClientRects().length>0;
-return {scope:visible(d)?d.innerText:'',materials:list&&detail?.open&&visible(list)?[...list.children].map(n=>n.innerText):[],
+const visible=e=>{
+ if(!e||e.getClientRects().length===0)return false;
+ const st=getComputedStyle(e);
+ if(st.visibility==='hidden'||!(parseFloat(st.opacity||'1')>0))return false;
+ const r=e.getBoundingClientRect();
+ if(!(r.width>0&&r.height>0))return false;
+ if(r.bottom<=0||r.top>=window.innerHeight||r.right<=0||r.left>=window.innerWidth)return false;
+ for(let p=e.parentElement;p&&p!==document.documentElement;p=p.parentElement){
+  const ps=getComputedStyle(p);
+  if(ps.visibility==='hidden'||!(parseFloat(ps.opacity||'1')>0))return false;
+  const oy=ps.overflowY||ps.overflow;
+  if(oy==='auto'||oy==='scroll'){
+   const pr=p.getBoundingClientRect();
+   if(r.top<pr.top-1||r.bottom>pr.bottom+1||r.bottom<=pr.top||r.top>=pr.bottom)return false;
+  }
+  const ox=ps.overflowX||ps.overflow;
+  if(ox==='auto'||ox==='scroll'){
+   const pr=p.getBoundingClientRect();
+   if(r.left<pr.left-1||r.right>pr.right+1||r.right<=pr.left||r.left>=pr.right)return false;
+  }
+ }
+ return true;
+};
+const items=list?[...list.children].filter(n=>n.tagName==='LI'):[];
+return {scope:visible(d)?d.innerText:'',materials:list&&detail?.open&&visible(list)&&items.length>0&&items.every(visible)?items.map(n=>n.innerText):[],
  syncAvailable:!!document.querySelector('button[aria-label="同步模块"]'),visibility:document.visibilityState,progress:document.querySelector('#markdown-sync-progress')?.innerText?.slice(0,180)||'',route:location.hash,input:{...window.__batch2Input}}; })()'''
 
 class DetailWindow:
     def __init__(self,root,webview,index,fingerprint):
-        from desktop_app import DesktopBridge
+        DesktopBridge = getattr(sys.modules.get('__main__'), 'DesktopBridge', None)
+        if DesktopBridge is None:
+            from desktop_app import DesktopBridge
         from .frontend_self_test import RejectBridge
         self.root=root;self.proof=None;self.tools=0
         class Offline:
@@ -45,7 +70,9 @@ class DetailWindow:
         except Exception:return {}
 
     def ready(self):
-        data=self.observe();t=''.join(data.get('scope','').split());passed=data.get('route')=='#/ai-chat' and all(x in t for x in ('已经重新验证的只读中间证据','已用90/上限1700','未回执预留500','可用余额1110','已上报10','输入估算未知'))
+        data=self.observe();t=''.join(data.get('scope','').split())
+        passed=(data.get('visibility')=='visible' and data.get('route')=='#/ai-chat'
+                and all(x in t for x in ('已经重新验证的只读中间证据','已用90/上限1700','未回执预留500','可用余额1110','已上报10','输入估算未知')))
         if passed and self.proof is None:
             self.proof={'route':data['route'],'text':data['scope']};save(self.root/'detail-chat-observed.json',self.proof)
         return self.proof is not None

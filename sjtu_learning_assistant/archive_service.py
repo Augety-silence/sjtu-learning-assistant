@@ -1222,23 +1222,31 @@ class ArchiveService:
             planned = self._planned_paths(all_contexts)
             results: list[DownloadResult] = []
             source_root = self.archive_root.expanduser().resolve()
-            pairs = [(Path(c.local_path).absolute(), planned[c.source_id]) for c in contexts
-                     if Path(c.local_path).absolute().is_relative_to(source_root)]
+            resolved_paths = {
+                c.source_id: self._resolve_context_local_path(c) for c in contexts
+            }
+            pairs = [
+                (resolved_paths[c.source_id].expanduser().absolute(), planned[c.source_id])
+                for c in contexts
+                if resolved_paths[c.source_id] is not None
+                and resolved_paths[c.source_id].expanduser().absolute().is_relative_to(source_root)
+            ]
             record_course_moves(source_root, pairs)
             for context in contexts:
                 try:
                     if self.checkpoint is not None:
                         self.checkpoint()
-                    if (only_changed_paths and context.local_path
-                            and Path(context.local_path).expanduser().absolute() == planned[context.source_id]
-                            and Path(context.local_path).is_file() and not Path(context.local_path).is_symlink()):
+                    resolved_local = resolved_paths[context.source_id]
+                    if (only_changed_paths and resolved_local is not None
+                            and resolved_local.expanduser().absolute() == planned[context.source_id]
+                            and resolved_local.is_file() and not resolved_local.is_symlink()):
                         # 启动自动迁移仅核对目录；已在 Canvas 目录的原件无需重复读取正文。
                         # 仍交给下方知识稿路径迁移完成可能中断的索引修复。
                         results.append(DownloadResult(context.source_id, "unchanged", str(planned[context.source_id])))
                         continue
                     working = context
-                    if not self.organize_by_category and context.local_path:
-                        original = Path(context.local_path)
+                    if not self.organize_by_category and resolved_local is not None:
+                        original = resolved_local
                         if original.exists():
                             original = self._safe_source(original)
                             try:
@@ -1252,8 +1260,8 @@ class ArchiveService:
                                 migration["issues"].append("已原样保留并整理一份本地编辑的原件；远端下载校验记录保持原值。")
                     result = self._organize_one(working, planned[context.source_id])
                     results.append(result)
-                    if result.local_path and Path(result.local_path) != planned[context.source_id] and Path(context.local_path).absolute().is_relative_to(source_root):
-                        record_course_moves(source_root, [(Path(context.local_path).absolute(), Path(result.local_path))])
+                    if result.local_path and Path(result.local_path) != planned[context.source_id] and resolved_local is not None and resolved_local.expanduser().absolute().is_relative_to(source_root):
+                        record_course_moves(source_root, [(resolved_local.expanduser().absolute(), Path(result.local_path))])
                 except Exception as exc:
                     results.append(
                         DownloadResult(
@@ -1316,6 +1324,38 @@ class ArchiveService:
         if not _is_regular_file(source):
             raise ArchiveError("已下载对象不是普通文件，已拒绝迁移。")
         return source
+
+    def _resolve_context_local_path(self, context: ArchiveFileContext) -> Path | None:
+        if not context.local_path:
+            return None
+        raw = Path(context.local_path)
+        if not raw.is_absolute():
+            return ensure_within_root(self.archive_root, self.archive_root / raw)
+        if _path_mode(raw.expanduser().absolute()) is not None:
+            return raw
+        configured = self.archive_root.expanduser().absolute()
+        parts = raw.parts
+        if "学习助手原件" in parts[:-1]:
+            idx = len(parts) - 1 - parts[:-1][::-1].index("学习助手原件")
+            candidate = ensure_within_root(self.archive_root, self.archive_root.joinpath(*parts[idx:]))
+            if _path_mode(candidate) is not None:
+                return candidate
+        if configured.name and configured.name in raw.parent.parts:
+            parent_parts = raw.parent.parts
+            idx = len(parent_parts) - 1 - parent_parts[::-1].index(configured.name)
+            candidate = ensure_within_root(self.archive_root, self.archive_root.joinpath(*parts[idx + 1 :]))
+            if _path_mode(candidate) is not None:
+                return candidate
+        term = sanitize_component(context.term_name, fallback="Unknown Term")
+        course = sanitize_component(context.course_name, fallback="Unnamed Course")
+        parent_parts = raw.parent.parts
+        for index in range(len(parent_parts) - 1):
+            if parent_parts[index : index + 2] != (term, course):
+                continue
+            candidate = ensure_within_root(self.archive_root, self.archive_root.joinpath(*parts[index:]))
+            if _path_mode(candidate) is not None:
+                return candidate
+        return raw
 
     def _source_archive_root(
         self, context: ArchiveFileContext, source: Path
@@ -1478,7 +1518,7 @@ class ArchiveService:
         manual_state: tuple[bool, str | None, int | None] | None = None,
         cloud_path: str | None = None,
     ) -> DownloadResult:
-        source_path = Path(context.local_path or "")
+        source_path = self._resolve_context_local_path(context) or Path("")
         previous_manual_state = (
             context.manual_override,
             context.manual_category,
@@ -1712,10 +1752,11 @@ class ArchiveService:
             temporary_path, size, digest = downloaded
             try:
                 previous_path = target
-                if context.local_path:
+                resolved_prev = self._resolve_context_local_path(context)
+                if resolved_prev is not None:
                     try:
                         previous_path = ensure_within_root(
-                            self.archive_root, Path(context.local_path)
+                            self.archive_root, resolved_prev
                         )
                     except ArchiveError:
                         # 归档根变化时绝不读取、移动或删除旧 root 之外的路径。

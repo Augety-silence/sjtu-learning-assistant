@@ -150,9 +150,11 @@ def sync_course_path_changes(source, paths, *, locked=False):
     with nullcontext() if locked else target_lock(target):
         if marker.stat().st_size > MAX_MANIFEST_BYTES:
             raise CoursePathMigrationError('课件同步清单超过上限，未迁移。')
+        from .markdown_progress import valid_course_sync_manifest
         state = json.loads(marker.read_text(encoding='utf-8'))
-        if state.get('version') != 1 or state.get('source_root') != str(source) or type(state.get('items')) is not dict or any(type(v) is not dict for v in state['items'].values()):
+        if not valid_course_sync_manifest(state, source):
             raise CoursePathMigrationError('课件同步清单损坏，未迁移。')
+        state['source_root'] = str(source)
         def persist():
             body = json.dumps(state, ensure_ascii=False, indent=2) + '\n'
             if len(body.encode()) > MAX_MANIFEST_BYTES:

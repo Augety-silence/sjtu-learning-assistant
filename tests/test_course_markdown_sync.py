@@ -741,6 +741,48 @@ class CourseMarkdownSyncTests(unittest.TestCase):
         client.close.assert_called_once()
         dashboard.close()
 
+    def test_cross_device_reanchors_course_sync_manifest_and_preserves_restored_items(self):
+        from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge
+        from sjtu_learning_assistant.markdown_progress import course_progress
+        self.worker.run_once()
+        calls = self.runner.call_count
+        marker = self.target / "99_System/Course-Sync.json"
+        state = json.loads(marker.read_text(encoding="utf-8"))
+        relative = self.path.relative_to(self.source).as_posix()
+        state["source_root"] = "/Users/other/Documents/SJTU Study"
+        state["items"]["2026/课程 #1/云盘恢复.pdf"] = {
+            "status": "completed",
+            "text_ready": True,
+            "contract": "course-summary-v1",
+            "mirror_hash": state["items"][relative]["mirror_hash"],
+            "restored_from_cloud": True,
+        }
+        restored_mirror = self.target / "Courses/2026/课程 #1/云盘恢复.pdf.md"
+        restored_mirror.write_bytes(self.mirror.read_bytes())
+        state["items"]["2026/课程 #1/旧失败.pdf"] = {"status": "failed", "error": "stale"}
+        marker.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+        ck = CompiledKnowledge(lambda: self.settings, self.root / "projects.json")
+        self.assertEqual(2, ck.sources()["count"])
+        self.assertEqual([], course_progress(self.source, [self.path])["issues"])
+
+        self.worker.run_once()
+        self.assertEqual(calls, self.runner.call_count)
+        updated = json.loads(marker.read_text(encoding="utf-8"))
+        self.assertEqual(str(self.source), updated["source_root"])
+        self.assertEqual("completed", updated["items"]["2026/课程 #1/云盘恢复.pdf"]["status"])
+        self.assertEqual("missing", updated["items"]["2026/课程 #1/旧失败.pdf"]["status"])
+
+    def test_foreign_source_root_with_traversal_key_is_rejected(self):
+        self.worker.run_once()
+        marker = self.target / "99_System/Course-Sync.json"
+        state = json.loads(marker.read_text(encoding="utf-8"))
+        state["source_root"] = "/Users/other/Documents/SJTU Study"
+        state["items"]["../../outside.pdf"] = {"status": "completed", "text_ready": True}
+        marker.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        self.worker.run_once()
+        self.assertEqual("blocked", self.worker.status()["status"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Iterable, Iterator, Mapping
+from urllib.parse import urlparse
 
 import httpcore
 import httpx
@@ -457,11 +458,14 @@ class OpenAIClassificationClient:
         elif type(timeout) in (int, float):
             timeout_seconds = max(1.0, min(float(timeout), 120.0))
             timeout = httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds))
+        host = (urlparse(base_url).hostname or "").lower()
+        is_loopback = host in {"localhost", "127.0.0.1", "::1"} or host.startswith("127.")
         self._client = httpx.Client(
             base_url=base_url.rstrip("/") + "/",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=timeout,
             transport=transport,
+            trust_env=not (is_loopback and transport is None),
             http2=False,
             # 可中断请求必须能捕获自己的 socket；连接复用时 httpcore 不发 connect trace。
             # 禁用空闲连接复用也避免收尾竞态关闭被另一会话复用的连接。

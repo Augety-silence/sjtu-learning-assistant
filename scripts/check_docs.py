@@ -37,12 +37,12 @@ def main():
             count += 1
             if not destination.is_relative_to(ROOT) or not destination.exists():
                 errors.append(f'{path.relative_to(ROOT)}：链接不存在 {relative}')
-    package = json.loads((ROOT / 'dashboard-web/package.json').read_text())
-    lock = json.loads((ROOT / 'dashboard-web/package-lock.json').read_text())
+    package = json.loads((ROOT / 'dashboard-web/package.json').read_text(encoding='utf-8'))
+    lock = json.loads((ROOT / 'dashboard-web/package-lock.json').read_text(encoding='utf-8'))
     if not package['version'] == lock['version'] == lock['packages']['']['version'] == __version__:
         errors.append('Python、前端 package 与 lock 根包版本不一致')
     for name in ('README.md', 'docs/README.md'):
-        if __version__ not in (ROOT / name).read_text():
+        if __version__ not in (ROOT / name).read_text(encoding='utf-8'):
             errors.append(f'{name} 没有当前版本 {__version__}')
     if errors:
         print('\n'.join(errors), file=sys.stderr)

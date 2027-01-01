@@ -8,7 +8,7 @@ import threading
 import time
 from itertools import islice
 from pathlib import Path
-from .markdown_progress import _safe, course_progress, transcript_progress
+from .markdown_progress import _safe, course_progress, transcript_progress, valid_course_sync_manifest
 DIAGNOSTIC_POLICY = 'readonly-local-revalidation-20261125-v1'
 REASONS = dict(
     ready=('本地记录未发现阻断项。', 'continue_existing_checkpoint'),
@@ -31,7 +31,7 @@ def _result(code, item=None):
     reason, action = REASONS[code]
     item = item or dict()
     return dict(code=code, reason=reason, next_action=action, automatic_allowed=code == 'ready',
-                attempts=max(0, int(item.get('attempts', 0))), diagnostic_checks=max(0, int(item.get('diagnostic_checks', 0))))
+                attempts=max(0, int(item.get('attempts') or 0)), diagnostic_checks=max(0, int(item.get('diagnostic_checks') or 0)))
 
 def _json(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 2097152:
@@ -120,7 +120,7 @@ def diagnose_source(source: Path, path: Path, target: Path, item: dict):
             return _result('lock_status_only', item)
         if any(t in error for t in ('pdfium', 'renderer', '渲染', '路径')):
             return _result('renderer_status_only', item)
-        if item.get('auto_paused') or int(item.get('attempts', 0)) >= 3:
+        if item.get('auto_paused') or int(item.get('attempts') or 0) >= 3:
             return _result('requires_authorized_segmented_repair', item)
         if item.get('static_reason'):
             return _result('static_source_only', item)
@@ -138,10 +138,13 @@ def catalog_snapshot(source, candidates, transcripts, runtime=None, asr=None, ff
         marker = target / '99_System' / 'Course-Sync.json'
         if not _safe(source, marker):
             raise ValueError()
-        state = _json(marker)
-        if state.get('version') != 1 or state.get('source_root') != str(source) or type(state.get('items')) is not dict:
-            raise ValueError()
-        items = state.get('items')
+        if marker.exists() or marker.is_symlink():
+            state = _json(marker)
+            if not valid_course_sync_manifest(state, source):
+                raise ValueError()
+            items = state.get('items')
+        else:
+            items = dict()
         for path in islice(candidates, 100):
             relative = path.relative_to(source).as_posix()
             item = items.get(relative, dict())
@@ -150,7 +153,7 @@ def catalog_snapshot(source, candidates, transcripts, runtime=None, asr=None, ff
                 code = cached.get('code') if item.get('diagnostic_policy') == DIAGNOSTIC_POLICY else None
                 if code not in REASONS:
                     error = str(item.get('error', '')).casefold()
-                    code = ('requires_authorized_segmented_repair' if item.get('auto_paused') or item.get('attempts', 0) >= 3 else
+                    code = ('requires_authorized_segmented_repair' if item.get('auto_paused') or int(item.get('attempts') or 0) >= 3 else
                             'account_payment_required' if '402' in error or '余额' in error else
                             'request_outcome_unknown' if '超时' in error or 'timeout' in error else
                             'renderer_status_only' if 'pdfium' in error or '渲染' in error else
@@ -181,7 +184,11 @@ class DiagnosticSnapshotCache:
         with self.lock:
             if not self.running and self.clock() - self.updated >= 7:
                 self.running = True
-                threading.Thread(target=self._load, args=(loader,), daemon=True, name='compilation-diagnose').start()
+                try:
+                    threading.Thread(target=self._load, args=(loader,), daemon=True, name='compilation-diagnose').start()
+                except BaseException:
+                    self.running = False
+                    raise
             return copy.deepcopy(self.value) if self.value is not None else dict(readonly=True, status='scanning')
     def _load(self, loader):
         try:
@@ -198,6 +205,8 @@ def asr_snapshot_counts(root):
     if not _safe(root, jobs) or not jobs.is_dir():
         return counts
     for directory in islice(jobs.iterdir(), 5000):
+        if not directory.is_dir() or directory.is_symlink() or not re.fullmatch(r'[a-f0-9]{16}', directory.name):
+            continue
         path = directory / 'job.json'
         if not _safe(root, path):
             continue

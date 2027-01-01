@@ -894,3 +894,52 @@ def test_repeated_queued_cancel_preserves_finish_time_and_cursor():
     assert first["task"]["status"] == "cancelled"
     assert first["task"]["finished_at"] is not None
     assert store.cancel(task_id) == first
+
+
+def test_output_budget_snapshot_postgresql_casts_null_columns():
+    from sqlalchemy import event
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.sql.sqltypes import NullType
+
+    store = ledger()
+    task_id = _small_budget_task(store, 1000)
+    captured = []
+
+    def capture(conn, clauseelement, multiparams, params, execution_options):
+        captured.append(clauseelement)
+
+    with Session(store.engine) as db:
+        row = db.get(AITask, task_id)
+        event.listen(store.engine, "before_execute", capture)
+        try:
+            store.output_budget_snapshot(db, row)
+        finally:
+            event.remove(store.engine, "before_execute", capture)
+
+    assert len(captured) == 1
+    compiled = captured[0].compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "UNION ALL" in sql
+    assert sql.count("CAST(NULL AS ") == 8
+    assert "CAST(NULL AS BIGINT)" in sql
+    assert "CAST(NULL AS JSONB)" in sql
+    assert not any(isinstance(bind.type, NullType) for bind in compiled.binds.values())
+
+
+@pytest.mark.parametrize("url,expected_trust_env", [
+    ("http://127.0.0.1:8080/v1", False),
+    ("http://localhost:8080/v1", False),
+    ("http://[::1]:8080/v1", False),
+    ("https://models.sjtu.edu.cn/api/v1", True),
+])
+def test_openai_client_disables_env_proxy_for_loopback_without_custom_transport(
+    monkeypatch, url, expected_trust_env
+):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:7890")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+    client = OpenAIClassificationClient(api_key="fake", base_url=url, limiter=lambda: None)
+    try:
+        assert client._client._trust_env is expected_trust_env
+        assert bool(client._client._mounts) is expected_trust_env
+    finally:
+        client.close()

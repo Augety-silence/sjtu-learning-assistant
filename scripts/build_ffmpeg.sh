@@ -2,7 +2,13 @@
 # Build the pinned official LGPL-only FFmpeg source; never use wheel binaries.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+  if command -v python3.12 >/dev/null 2>&1; then
+    PYTHON_BIN="python3.12"
+  else
+    PYTHON_BIN="python3"
+  fi
+fi
 export SJTU_FFMPEG_STAGE="${SJTU_FFMPEG_STAGE:-$ROOT_DIR/dist/ffmpeg}"
 SOURCE_COMMIT=f46e514491172d15bd74b4abb1814cd2f05a763e
 SOURCE_SHA256=1fa39b5a6ae9ac02c2cf280ec5cc8321a0dd0b9ab34b6c73133cafccaf5dfa79

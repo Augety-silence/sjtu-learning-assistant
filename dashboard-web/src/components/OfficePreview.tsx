@@ -101,7 +101,11 @@ export function OfficePreview({
     doc.addEventListener("keydown", key);
     void (async () => {
       try {
-        const response = await fetch(dataUrl, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const response = dataUrl.startsWith("data:")
+          ? await fetch(dataUrl)
+          : await fetch(dataUrl, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         const data = await response.arrayBuffer();
         if (controller.signal.aborted) return;
         stage.replaceChildren();

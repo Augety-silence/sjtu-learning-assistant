@@ -4,10 +4,37 @@ from __future__ import annotations
 import json
 import re
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 MAX_ITEMS = 5000
 MAX_JSON_BYTES = 16 * 1024 * 1024
+
+
+def _is_safe_manifest_relative(relative: object) -> bool:
+    if type(relative) is not str or not relative or len(relative) > 1024 or "\\" in relative or "\x00" in relative:
+        return False
+    posix = PurePosixPath(relative)
+    return not posix.is_absolute() and not any(part in {".", "..", ""} for part in posix.parts)
+
+
+def _is_absolute_root_string(value: object) -> bool:
+    if type(value) is not str or not value or "\x00" in value:
+        return False
+    return PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute()
+
+
+def valid_course_sync_manifest(state: object, source: Path) -> bool:
+    if type(state) is not dict or state.get("version") != 1:
+        return False
+    items = state.get("items")
+    if type(items) is not dict or any(type(key) is not str or type(item) is not dict for key, item in items.items()):
+        return False
+    source_root = state.get("source_root")
+    if source_root == str(source):
+        return True
+    if not _is_absolute_root_string(source_root):
+        return False
+    return all(_is_safe_manifest_relative(key) for key in items)
 
 
 def _json(path: Path) -> dict:
@@ -91,7 +118,7 @@ def course_progress(source: Path, candidates: list[Path]) -> dict:
     try:
         if _safe(source, marker) and marker.exists():
             state = _json(marker)
-            if state.get("version") != 1 or state.get("source_root") != str(source) or type(state.get("items")) is not dict:
+            if not valid_course_sync_manifest(state, source):
                 raise ValueError()
             items = state["items"]
     except (OSError, ValueError, TypeError, RecursionError):

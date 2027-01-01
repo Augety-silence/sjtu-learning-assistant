@@ -74,17 +74,46 @@ def disk_usage(root: Path, *, media_only=False) -> int:
     return total
 
 
-def verified_text(root, job):
+def _resolve_kb_target(root, job, *, markdown_root: Path | None = None) -> Path | None:
+    kb = Path(job['markdown_root'])
+    rel = Path(job['markdown_relative'])
+    authorized = read_record(root/'manifest.json')['authorized_markdown_roots']
+    if (not kb.is_absolute() or kb.name != 'Knowledge Markdown'
+            or str(kb) not in authorized
+            or rel.parts[:1] != ('Recordings ASR',) or '..' in rel.parts or rel.suffix != '.md'):
+        return None
+    if kb.exists():
+        target = kb / rel
+        return target if target.exists() and regular(target).st_size > 0 and digest(target) == job['markdown_sha256'] else None
+    candidates = []
+    if markdown_root is not None:
+        candidates.append(Path(markdown_root))
+    for item in authorized:
+        if item != str(kb):
+            candidates.append(Path(item))
+    candidates.append(root.parent.parent / 'Knowledge Markdown')
+    if kb.parent.name:
+        candidates.append(root.parent.parent / kb.parent.name / 'Knowledge Markdown')
+    seen = set()
+    for candidate in candidates:
+        key = str(candidate)
+        if key in seen or not candidate.is_absolute() or candidate.name != 'Knowledge Markdown' or not candidate.is_dir():
+            continue
+        seen.add(key)
+        target = candidate / rel
+        try:
+            if target.exists() and regular(target).st_size > 0 and digest(target) == job['markdown_sha256']:
+                return target
+        except (ValueError, OSError):
+            continue
+    return None
+
+
+def verified_text(root, job, *, markdown_root: Path | None = None):
     if job['state'] == 'completed':
         if not job['chunks'] or any(c['state'] != 'completed' for c in job['chunks']):
             return False
-        kb = Path(job['markdown_root'])
-        rel = Path(job['markdown_relative'])
-        if (not kb.is_absolute() or kb.name != 'Knowledge Markdown'
-                or str(kb) not in read_record(root/'manifest.json')['authorized_markdown_roots']
-                or rel.parts[:1] != ('Recordings ASR',) or '..' in rel.parts or rel.suffix != '.md'):
-            return False
-        return regular(kb/rel).st_size > 0 and digest(kb/rel) == job['markdown_sha256']
+        return _resolve_kb_target(root, job, markdown_root=markdown_root) is not None
     # A skip/cancellation by itself is never proof of publication.
     if job['request_count'] != 0 or any(
             c.get('history') or c.get('school_task_id') or c.get('attempts') or c['state'] != 'pending'
@@ -105,7 +134,7 @@ def verified_text(root, job):
     return False
 
 
-def reclaim_recordings(root: Path, *, only=None, dry_run=False) -> int:
+def reclaim_recordings(root: Path, *, only=None, dry_run=False, markdown_root: Path | None = None) -> int:
     from .recording_asr_service import _record, RecordingASRError
     if not safe(root/'state.lock') or not safe(root/'jobs') or not (root/'jobs').is_dir():
         return 0
@@ -126,7 +155,7 @@ def reclaim_recordings(root: Path, *, only=None, dry_run=False) -> int:
                 if (hashlib.sha256(source.encode()).hexdigest()[:16] != directory.name
                         or job['state'] not in {'completed', 'skipped_source_text', 'cancelled', 'canceled'}
                         or job.get('import_proof') or not isinstance(job['chunks'], list)
-                        or not verified_text(root, job)):
+                        or not verified_text(root, job, markdown_root=markdown_root)):
                     continue
                 policy = job.get('original_policy', 'knowledge')
                 if policy != 'knowledge':
@@ -135,8 +164,22 @@ def reclaim_recordings(root: Path, *, only=None, dry_run=False) -> int:
                     if (policy not in {'cloud', 'local'} or checksum != receipt['sha256']
                             or not re.fullmatch('[a-f0-9]{64}', checksum)):
                         continue
-                    if policy == 'local' and digest(Path(receipt['local_path'])) != checksum:
-                        continue
+                    if policy == 'local':
+                        archived = Path(receipt['local_path'])
+                        if not archived.exists() and not archived.is_symlink():
+                            resolved_md = _resolve_kb_target(root, job, markdown_root=markdown_root) if job['state'] == 'completed' else None
+                            if resolved_md is not None:
+                                archive_base = resolved_md.parents[len(Path(job['markdown_relative']).parts)]
+                                if receipt.get('local_relative'):
+                                    archived = archive_base / receipt['local_relative']
+                                elif '学习助手原件' in archived.parts[:-1]:
+                                    idx = len(archived.parts) - 1 - archived.parts[:-1][::-1].index('学习助手原件')
+                                    archived = archive_base.joinpath(*archived.parts[idx:])
+                                elif archive_base.name and archive_base.name in archived.parent.parts:
+                                    idx = len(archived.parent.parts) - 1 - archived.parent.parts[::-1].index(archive_base.name)
+                                    archived = archive_base.joinpath(*archived.parts[idx + 1:])
+                        if digest(archived) != checksum:
+                            continue
                     if policy == 'cloud' and (not receipt.get('readback_verified')
                                                or checksum not in receipt['cloud_path'].split('/')):
                         continue

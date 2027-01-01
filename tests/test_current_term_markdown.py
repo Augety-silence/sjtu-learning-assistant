@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+from pathlib import Path
 from unittest.mock import Mock
 import pytest
 from sqlalchemy import create_engine, select
@@ -704,3 +705,207 @@ def test_knowledge_policy_saves_only_verified_text_or_preserves_unreadable_input
         assert not item["assets"] and list(md.parent.iterdir()) == [md]
         assert file_fingerprint(md) == item["md_fingerprint"]
         assert ("讲解重点" if kind == "pptx" else "Lecture One") in md.read_text(encoding="utf-8")
+
+
+def test_organize_current_term_relocates_archived_original_without_invalidating_ready_records(setup):
+    from sjtu_learning_assistant.archive_service import ArchiveService
+    engine, root, settings, downloader, _ = setup
+    local = lambda: replace(settings, original_policy="local")
+    worker = CurrentTermMarkdown(engine, local, downloader)
+    assert worker.run_once()["completed"] == 1
+    assert len(ready_records(engine, root)) == 1
+    organized = ArchiveService(engine, archive_root=root, organize_by_category=False).organize_current_term(all_courses=True)
+    assert organized.moved == 1 and organized.failed == 0
+    rescan = worker.run_once()
+    assert rescan["failed"] == 0 and rescan["completed"] == 1
+    state = rescan["material_states"][0]
+    assert (state["original_status"], state["md_status"]) == ("local", "ready")
+    assert len(ready_records(engine, root)) == 1
+    downloader.assert_called_once()
+    with Session(engine) as session:
+        relocated = Path(session.get(CourseFile, 2).local_path)
+    relocated.write_bytes(b"tampered")
+    assert ready_records(engine, root) == []
+    assert worker.run_once()["failed"] == 1
+
+
+@pytest.mark.parametrize("via_wake", [False, True])
+def test_original_ready_converts_from_local_archive_after_policy_switch(setup, monkeypatch, via_wake):
+    from sjtu_learning_assistant import current_term_markdown as queue
+    engine, root, settings, downloader, _ = setup
+    local = lambda: replace(settings, original_policy="local")
+    if via_wake:
+        assert CurrentTermMarkdown(
+            engine, local, downloader, converter=Mock(side_effect=ValueError("unreadable"))
+        ).run_once()["failed"] == 1
+        assert job(engine)["state"] == "archived_only"
+        with Session(engine) as session, session.begin():
+            state = session.scalar(select(SyncState).where(SyncState.source == SOURCE, SyncState.resource != "scan"))
+            cursor = json.loads(state.cursor)
+            cursor["failure_code"] = "content_unreadable"
+            state.cursor = json.dumps(cursor)
+        monkeypatch.setattr(queue, "CONVERSION_REVISION", queue.CONVERSION_REVISION + "-v2")
+    else:
+        assert CurrentTermMarkdown(
+            engine, local, downloader, converter=Mock(side_effect=InterruptedError)
+        ).run_once()["pending"] == 1
+        assert job(engine)["state"] == "original_ready"
+    knowledge = lambda: replace(settings, original_policy="knowledge")
+    resumed = CurrentTermMarkdown(engine, knowledge, downloader).run_once()
+    assert resumed["completed"] == 1 and resumed["failed"] == 0
+    assert job(engine)["state"] == "complete"
+    assert Path(job(engine)["original_archive"]["local_path"]).is_file()
+    downloader.assert_called_once()
+
+
+def test_cloud_identity_normalizes_naive_and_aware_timestamps():
+    from sjtu_learning_assistant.current_term_markdown import cloud_identity
+    aware = datetime(2026, 11, 25, 8, 30, tzinfo=timezone.utc)
+    naive = datetime(2026, 11, 25, 8, 30)
+    f_aware = CourseFile(source_id="1", course_id=1, cloud_path="a/b.pdf", cloud_size=10, cloud_backed_up_at=aware)
+    f_naive = CourseFile(source_id="1", course_id=1, cloud_path="a/b.pdf", cloud_size=10, cloud_backed_up_at=naive)
+    assert cloud_identity(f_aware) == cloud_identity(f_naive)
+
+
+def test_mid_scan_preserves_prior_material_states(setup):
+    engine, _, settings, downloader, _ = setup
+    worker = CurrentTermMarkdown(engine, lambda: settings, downloader)
+    first = worker.run_once()
+    assert len(first["material_states"]) == 1
+    observed = []
+    with Session(engine) as session, session.begin():
+        original = session.get(CourseFile, 2)
+        session.add(CourseFile(
+            source_id="second-mid-scan",
+            course_id=original.course_id,
+            display_name="second.txt",
+            size=original.size,
+            source_updated_at=original.source_updated_at,
+            last_seen_at=original.last_seen_at,
+            is_active=True,
+        ))
+    real_download = downloader.side_effect
+    def inspect_mid_scan(*args):
+        observed.append(list(worker.status()["material_states"]))
+        return real_download(*args)
+    downloader.side_effect = inspect_mid_scan
+    second = worker.run_once()
+    assert len(observed) == 1 and len(observed[0]) == 1
+    assert len(second["material_states"]) == 2
+
+
+def test_convert_local_sanitizes_ooxml_attachment_suffix_and_nested_parents(tmp_path):
+    import zipfile
+    from office_fixtures import build_pptx
+    pptx = build_pptx(tmp_path / "crafted.pptx")
+    with zipfile.ZipFile(pptx, "a") as archive:
+        archive.writestr("ppt/media/crafted.png)x ", b"fakepng")
+    destination = tmp_path / "out" / "nested"
+    result = convert_local(pptx, "crafted.pptx", destination)
+    assert all(")" not in rel and " " not in rel for rel in result["assets"])
+    md_text = (destination / result["md"]).read_text(encoding="utf-8")
+    assert ".png)x" not in md_text
+    assert all((destination / rel).is_file() for rel in result["assets"])
+
+
+def test_verify_archived_original_concurrent_modification_and_verify_md_symlink_asset(tmp_path, monkeypatch):
+    import os
+    from sjtu_learning_assistant import current_term_markdown as queue
+    if os.name == "nt":
+        pytest.skip("POSIX symlink check")
+    original = tmp_path / "archived.txt"
+    original.write_bytes(b"hello")
+    fp = file_fingerprint(original)
+    job_rec = dict(
+        temporary_fingerprint=fp,
+        original_archive=dict(local_path=str(original), sha256=fp["sha256"]),
+    )
+    f = CourseFile(source_id="1", course_id=1, download_status="downloaded", local_path=str(original))
+    cache = {}
+    future = queue.time.time_ns() + 1_000_000_000
+    monkeypatch.setattr(queue.time, "time_ns", lambda: future)
+    real_fp = queue.file_fingerprint
+    def mutate_during_hash(path):
+        res = real_fp(path)
+        if path == original:
+            path.write_bytes(b"world")
+            os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+        return res
+    monkeypatch.setattr(queue, "file_fingerprint", mutate_during_hash)
+    with pytest.raises(ValueError, match="发生变化"):
+        queue.verify_archived_original(tmp_path, f, job_rec, inventory_cache=cache)
+    assert original not in cache
+
+    md = tmp_path / "doc.md"
+    md.write_text("# doc", encoding="utf-8")
+    outside = tmp_path.parent / "secret.txt"
+    outside.write_bytes(b"abc")
+    asset = tmp_path / "asset.txt"
+    asset.symlink_to(outside)
+    md_job = dict(md_path="doc.md", md_fingerprint=real_fp(md), assets={"asset.txt": dict(size=3, sha256=real_fp(outside)["sha256"])})
+    with pytest.raises(ValueError):
+        queue.verify_md(tmp_path, md_job, full=False)
+
+
+def test_cross_device_workspace_move_preserves_syncstate_archived_originals_and_asr_reclaim(tmp_path):
+    import shutil
+    from sjtu_learning_assistant.current_term_markdown import validate_current_term_bootstrap
+    from sjtu_learning_assistant.storage_management import reclaim_recordings
+    old_root = tmp_path / "old_host" / "SJTU Study"
+    old_root.mkdir(parents=True)
+    db_path = tmp_path / "app.db"
+    engine = create_engine("sqlite:///" + str(db_path))
+    Base.metadata.create_all(engine)
+    stamp = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    payload = "跨设备迁移原件内容".encode("utf-8")
+    with Session(engine) as s, s.begin():
+        s.add(Course(id=1, source_id="c1", name="课程", term_name="2026-2027 Fall", raw_data={}))
+        s.flush()
+        s.add(CourseFile(
+            id=1, source_id="f1", course_id=1, display_name="note.txt",
+            size=len(payload), source_updated_at=stamp, last_seen_at=stamp, is_active=True,
+        ))
+    def download(source_id, directory, size, cancelled):
+        p = directory / "source.bin"
+        p.write_bytes(payload)
+        d = hashlib.sha256(payload).hexdigest()
+        (directory / "download.json").write_text(json.dumps(dict(source_id=source_id, size=len(payload), sha256=d)), encoding="utf-8")
+        return p, len(payload), d
+    downloader = Mock(side_effect=download)
+    assert CurrentTermMarkdown(engine, lambda: LocalSettings(archive_root=str(old_root), current_term_md_enabled=True, original_policy="local"), downloader).run_once()["completed"] == 1
+
+    # Move workspace to new host path with different root name too
+    new_root = tmp_path / "new_host" / "Moved Archive"
+    new_root.parent.mkdir(parents=True)
+    shutil.move(str(old_root), str(new_root))
+
+    assert len(ready_records(engine, new_root)) == 1
+    assert validate_current_term_bootstrap(engine, new_root)
+
+    # Seed recording-asr job pointing to old_root while files live under new_root
+    asr_root = tmp_path / "recording-asr" / "v1"
+    src_id = "sjtu-video:12:34"
+    job_dir = asr_root / "jobs" / hashlib.sha256(src_id.encode()).hexdigest()[:16]
+    job_dir.mkdir(parents=True)
+    (asr_root / "state.lock").touch()
+    old_kb = old_root / "Knowledge Markdown"
+    asr_md = new_root / "Knowledge Markdown" / "Recordings ASR/test.md"
+    asr_md.parent.mkdir(parents=True, exist_ok=True)
+    asr_md.write_bytes(b"transcript text")
+    (asr_root / "manifest.json").write_text(json.dumps(dict(authorized_markdown_roots=[str(old_kb)])), encoding="utf-8")
+    (job_dir / "source-audio.m4a").write_bytes(b"audio")
+    (job_dir / "chunk-000.m4a").write_bytes(b"chunk")
+    (job_dir / "job.json").write_text(json.dumps(dict(
+        source_id=src_id, state="completed", markdown_root=str(old_kb), updated_at=9999999999.0,
+        markdown_relative="Recordings ASR/test.md",
+        markdown_sha256=hashlib.sha256(b"transcript text").hexdigest(),
+        audio=dict(file="source-audio.m4a", bytes=5, sha256=hashlib.sha256(b"audio").hexdigest()),
+        chunks=[dict(file="chunk-000.m4a", bytes=5, sha256=hashlib.sha256(b"chunk").hexdigest(), state="completed")],
+        request_count=1,
+    )), encoding="utf-8")
+
+    fail_dl = Mock(side_effect=AssertionError("must not redownload after move"))
+    res = CurrentTermMarkdown(engine, lambda: LocalSettings(archive_root=str(new_root), current_term_md_enabled=True, original_policy="local"), fail_dl).run_once()
+    assert res["completed"] == 1 and res["failed"] == 0
+    assert reclaim_recordings(asr_root, markdown_root=new_root / "Knowledge Markdown") == 10
+    engine.dispose()

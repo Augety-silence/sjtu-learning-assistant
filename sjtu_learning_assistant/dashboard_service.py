@@ -258,6 +258,10 @@ class NotFoundError(DashboardError):
     """请求的本地资源不存在。"""
 
 
+def _utc_timestamp(value: datetime) -> datetime:
+    return value.replace(tzinfo=value.tzinfo or timezone.utc).astimezone(timezone.utc)
+
+
 def to_shanghai(value: datetime | None) -> str | None:
     if value is None:
         return None
@@ -3573,6 +3577,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
         }
 
     def ai_chat_sessions(self) -> dict[str, Any]:
+        self.ai_tasks.recover_interrupted()
         with Session(self.engine) as session:
             rows = session.scalars(
                 select(AIChatSession)
@@ -4408,12 +4413,20 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                 raise DashboardError(str(exc), category='resume_cancelled', retryable=False) from None
             except AITaskError as exc:
                 raise DashboardError(str(exc), category='resume_unavailable', retryable=False) from None
-            control = ChatSteeringControl(self.ai_tasks, resume.task_id, session_id, resume.user_message_id,
-                                          output_resume=resume.output)
-            control.configure_output_checkpoint(execution_id=resume.execution_id, model=resume.model,
-                                                depth=resume.depth, vault=self._config_vault())
-            snapshot = self.ai_tasks.get(resume.task_id, after_sequence=resume.after_sequence)
-            snapshot['after_sequence'] = resume.after_sequence
+            control = None
+            try:
+                control = ChatSteeringControl(self.ai_tasks, resume.task_id, session_id, resume.user_message_id,
+                                              output_resume=resume.output)
+                control.configure_output_checkpoint(execution_id=resume.execution_id, model=resume.model,
+                                                    depth=resume.depth, vault=self._config_vault())
+                snapshot = self.ai_tasks.get(resume.task_id, after_sequence=resume.after_sequence)
+                snapshot['after_sequence'] = resume.after_sequence
+            except Exception:
+                if control is not None:
+                    control.close()
+                self.ai_tasks.release_execution(resume.task_id)
+                self.ai_tasks.fail(resume.task_id, 'AI 续写启动失败，原始输入已保留。', category='internal', retryable=True)
+                raise
             return self._launch_ai_chat_task(snapshot, control, content=resume.user_text, model=resume.model,
                                              depth=resume.depth, preset_id='general', attachment_ids=None,
                                              context=resume.context, skill_ids=None)
@@ -5156,8 +5169,8 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             except (DashboardError, NotFoundError):
                 raise CloudIntegrityError('登记的云盘路径无效。') from None
             # 有更新的 Canvas 版本时，不把旧备份冒充为当前原件。
-            if (fresh.downloaded_source_updated_at and fresh.source_updated_at
-                    and fresh.downloaded_source_updated_at != fresh.source_updated_at):
+            if (fresh.downloaded_source_updated_at is not None and fresh.source_updated_at is not None
+                    and _utc_timestamp(fresh.downloaded_source_updated_at) != _utc_timestamp(fresh.source_updated_at)):
                 raise CloudIntegrityError('云盘备份与当前 Canvas 文件版本不一致。')
             size, expected_sha256 = fresh.cloud_size, fresh.download_sha256
         if cancelled():
@@ -5189,8 +5202,33 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
 
     def _local_foundation_ready(self, root: Path, relative: str) -> bool:
         from .current_term_markdown import ready_records
-        return any(row.get("originally_downloaded") and row.get("original_path") == relative
-                   and row.get("state") == "complete" for row in ready_records(self.engine, root))
+        root_path = Path(root)
+        target = Path(os.path.normpath(root_path / relative))
+        resolved_target = target.resolve()
+        for row in ready_records(self.engine, root_path):
+            if row.get("state") != "complete":
+                continue
+            if row.get("originally_downloaded") and row.get("original_path") == relative:
+                return True
+            archive = row.get("original_archive")
+            if not isinstance(archive, dict):
+                continue
+            local_relative = archive.get("local_relative")
+            if type(local_relative) is str and local_relative:
+                if local_relative == relative:
+                    return True
+                rel_candidate = Path(os.path.normpath(root_path / local_relative))
+                if rel_candidate == target or rel_candidate.resolve() == resolved_target:
+                    return True
+            local_path = archive.get("local_path")
+            if type(local_path) is str and local_path:
+                candidate = Path(local_path)
+                if not candidate.is_absolute():
+                    candidate = root_path / candidate
+                normalized = Path(os.path.normpath(candidate))
+                if normalized == target or normalized.resolve() == resolved_target:
+                    return True
+        return False
 
     def _recover_course_wiki(self, *, cancelled: Callable) -> dict:
         from .knowledge_wiki import CourseWiki

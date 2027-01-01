@@ -1036,7 +1036,10 @@ export function SettingsView({
                 <span>将原件上传到交大云盘，回读校验通过后删除临时副本。</span>
               )}
               {status.original_policy === "local" && (
-                <span>先归档 Canvas 资料及已登记的交大云盘课件，再尝试生成知识稿。补齐缺失原件会占用本地空间。</span>
+                <span>
+                  先归档 Canvas
+                  资料及已登记的交大云盘课件，再尝试生成知识稿。补齐缺失原件会占用本地空间。
+                </span>
               )}
             </div>
             <select

@@ -28,7 +28,8 @@ def main() -> int:
     result = {"ok": False, "platform": sys.platform, "owner_pid": os.getpid()}
     with tempfile.TemporaryDirectory(prefix="sjtu-desktop-instance-") as temporary:
         instance = DesktopInstance(Path(temporary))
-        assert instance.acquire()
+        if not instance.acquire():
+            raise RuntimeError("无法获取桌面单实例锁。")
         window = webview.create_window("SJTU 启动隔离验证", html="<p>启动验证</p>", width=420, height=280)
 
         def native_call(function):
@@ -70,23 +71,29 @@ def main() -> int:
                 instance.watch(lambda: restore_window(window))
                 native_call(hide)
                 result["hidden_before"] = not native_call(visible)
-                assert result["hidden_before"]
+                if not result["hidden_before"]:
+                    raise RuntimeError("原生窗口未能进入隐藏状态。")
                 code = (
                     "import sys; from pathlib import Path; "
                     "sys.path.insert(0, sys.argv[1]); "
                     "from sjtu_learning_assistant.desktop_instance import DesktopInstance; "
-                    "instance=DesktopInstance(Path(sys.argv[2])); "
-                    "assert not instance.acquire(); instance.close()"
+                    "instance = DesktopInstance(Path(sys.argv[2]))\n"
+                    "if instance.acquire():\n"
+                    "    instance.close()\n"
+                    "    raise SystemExit(1)\n"
+                    "instance.close()"
                 )
                 duplicate = subprocess.run((sys.executable, "-c", code, str(ROOT), temporary),
                                            capture_output=True, text=True, timeout=15)
                 result["duplicate_exit"] = duplicate.returncode
-                assert duplicate.returncode == 0, "重复启动没有复用已有实例。"
+                if duplicate.returncode != 0:
+                    raise RuntimeError("重复启动没有复用已有实例。")
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline and not native_call(visible):
                     threading.Event().wait(0.1)
                 result["visible_after"] = native_call(visible)
-                assert result["visible_after"], "重复启动未恢复隐藏窗口。"
+                if not result["visible_after"]:
+                    raise RuntimeError("重复启动未恢复隐藏窗口。")
                 result["ok"] = True
             except Exception as error:
                 result["error_type"] = type(error).__name__

@@ -433,3 +433,164 @@ it("切换会话后不沿用旧会话候选", async () => {
     expect.anything(),
   );
 });
+
+it("A-05: 续写完成后收到带 after_sequence 的陈旧会话快照不再复活轮询", async () => {
+  let staleSnapshot = false;
+  const bridge = fakeBridge(candidate, (action) => {
+    if (action === "ai_chat_stream_start") {
+      return {
+        ok: true,
+        data: {
+          task: {
+            id: taskId,
+            status: "completed",
+            result: { chat_result: completed },
+          },
+          after_sequence: 7,
+          next_sequence: 9,
+          events: [],
+        },
+      };
+    }
+    return { ok: false, error: "未预期的轮询" };
+  });
+  const baseImpl = bridge.getMockImplementation()!;
+  bridge.mockImplementation(
+    (action: string, args: Record<string, unknown> = {}) => {
+      if (
+        action === "ai_chat_session" &&
+        args.session_id === base.id &&
+        staleSnapshot
+      ) {
+        return {
+          ok: true,
+          data: {
+            ...base,
+            active_task: {
+              id: taskId,
+              status: "running",
+              user_message_id: original.id,
+              cancel_requested: false,
+              after_sequence: 7,
+            },
+          },
+        };
+      }
+      return baseImpl(action, args);
+    },
+  );
+
+  const view = render(<AIChatView onBack={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "继续回答" }));
+  await screen.findByText("恢复后的回答");
+
+  view.rerender(
+    <AIChatView
+      onBack={vi.fn()}
+      requestedSession={{ sessionId: other.id, revision: 1 }}
+    />,
+  );
+  await waitFor(() =>
+    expect(bridge).toHaveBeenCalledWith("ai_chat_session", {
+      session_id: other.id,
+    }),
+  );
+
+  staleSnapshot = true;
+  bridge.mockClear();
+  view.rerender(
+    <AIChatView
+      onBack={vi.fn()}
+      requestedSession={{ sessionId: base.id, revision: 2 }}
+    />,
+  );
+  await waitFor(() =>
+    expect(bridge).toHaveBeenCalledWith("ai_chat_session", {
+      session_id: base.id,
+    }),
+  );
+  await screen.findByText("恢复后的回答");
+  expect(bridge).not.toHaveBeenCalledWith("ai_task_status", expect.anything());
+  expect(screen.queryByRole("button", { name: "停止本次任务" })).toBeNull();
+  expect(screen.getByRole("button", { name: "发送消息" })).toBeTruthy();
+});
+
+it("A-06: 切换会话失败时不擦除原会话的继续回答入口", async () => {
+  const bridge = fakeBridge(candidate);
+  const baseImpl = bridge.getMockImplementation()!;
+  bridge.mockImplementation(
+    (action: string, args: Record<string, unknown> = {}) => {
+      if (action === "ai_chat_session" && args.session_id === other.id) {
+        return {
+          ok: false,
+          error: { code: "not_found", message: "目标会话读取失败" },
+        };
+      }
+      return baseImpl(action, args);
+    },
+  );
+
+  const view = render(<AIChatView onBack={vi.fn()} />);
+  await screen.findByRole("button", { name: "继续回答" });
+
+  view.rerender(
+    <AIChatView
+      onBack={vi.fn()}
+      requestedSession={{ sessionId: other.id, revision: 1 }}
+    />,
+  );
+  await screen.findByText("目标会话读取失败");
+  expect(screen.getByRole("button", { name: "继续回答" })).toBeTruthy();
+});
+
+it("A-07: 点击继续回答将焦点移回输入框，且启动窗口内提交补充不会静默滞留", async () => {
+  let resolveStart!: (value: unknown) => void;
+  const bridge = fakeBridge(candidate, (action) => {
+    if (action === "ai_chat_stream_start") {
+      return new Promise((resolve) => {
+        resolveStart = resolve;
+      });
+    }
+    return { ok: false, error: "未预期的请求" };
+  });
+
+  render(<AIChatView onBack={vi.fn()} />);
+  const button = await screen.findByRole("button", { name: "继续回答" });
+  button.focus();
+  fireEvent.click(button);
+
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "继续回答" })).toBeNull(),
+  );
+  const input = screen.getByRole("textbox", {
+    name: "输入问题",
+  }) as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(input);
+  expect(document.activeElement).not.toBe(document.body);
+
+  fireEvent.change(input, { target: { value: "补充一句" } });
+  fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+
+  await screen.findByText(
+    "当前正恢复纯文本回复，补充未发送；请等待结束后重新发送。",
+  );
+  expect(input.value).toBe("补充一句");
+  expect(screen.getByRole("log").textContent).not.toContain("补充一句");
+  expect(bridge).not.toHaveBeenCalledWith("ai_chat_steer", expect.anything());
+
+  resolveStart({
+    ok: true,
+    data: {
+      after_sequence: 0,
+      task: {
+        id: taskId,
+        status: "completed",
+        result: { chat_result: completed },
+      },
+      next_sequence: 1,
+      events: [],
+    },
+  });
+  await screen.findByText("恢复后的回答");
+  expect(input.value).toBe("补充一句");
+});

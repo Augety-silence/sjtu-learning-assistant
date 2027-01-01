@@ -428,9 +428,9 @@ class CourseWiki:
         archive = Path(self.knowledge.settings().archive_root)
         if manifest is None:
             manifest = _json(_safe(self.source_root, "99_System/Course-Sync.json"))
+        from .markdown_progress import valid_course_sync_manifest
         relative = doc.get("original_path")
-        if (manifest.get("version") != 1 or manifest.get("source_root") != str(archive)
-                or type(manifest.get("items")) is not dict or type(relative) is not str):
+        if not valid_course_sync_manifest(manifest, archive) or type(relative) is not str:
             raise CompiledKnowledgeError("原课件清单无效。")
         item = manifest["items"].get(relative)
         if (type(item) is not dict or item.get("text_ready") is not True

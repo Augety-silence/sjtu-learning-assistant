@@ -198,8 +198,9 @@ class CompiledKnowledge:
         try:
             marker = _safe(automatic, "99_System/Course-Sync.json")
             if marker.is_file():
+                from .markdown_progress import valid_course_sync_manifest
                 manifest = _json(marker)
-                if manifest.get("version") != 1 or manifest.get("source_root") != str(archive) or type(manifest.get("items")) is not dict:
+                if not valid_course_sync_manifest(manifest, archive):
                     raise CompiledKnowledgeError("自动课件索引格式无效。")
                 source = {"id": "automatic-courses", "name": "自动课件 Markdown", "kind": "automatic", "root": str(automatic / "Courses")}
                 sources.append(source)
@@ -391,6 +392,8 @@ class CompiledKnowledge:
                         if (not output_root.is_absolute() or output_root.name != "Knowledge Markdown"
                                 or str(output_root.absolute()) not in allowed_roots):
                             raise CompiledKnowledgeError("录播ASR输出目录未经授权。")
+                        if output_root != automatic and not output_root.exists() and automatic.is_dir():
+                            output_root = automatic
                         path = _safe(output_root, relative)
                         raw = _read_bytes(path, MAX_DOCUMENT_BYTES)
                         root_key = str(output_root)
@@ -581,7 +584,8 @@ class CompiledKnowledge:
         try:
             archive = Path(self.settings().archive_root)
             state = _json(_safe(archive / "Knowledge Markdown", "99_System/Course-Sync.json"))
-            if state.get("version") != 1 or state.get("source_root") != str(archive) or type(state.get("items")) is not dict:
+            from .markdown_progress import valid_course_sync_manifest
+            if not valid_course_sync_manifest(state, archive):
                 raise CompiledKnowledgeError("自动课件索引格式无效。")
             counts = {"total": len(state["items"]), "text_ready": 0, "summarized": 0, "failed": 0, "pending": 0, "other": 0}
             for item in state["items"].values():
