@@ -42,6 +42,7 @@ import {
   AI_CHAT_STREAM_EVENT,
   clearAiWorkspace,
   createAiChatSession,
+  continueAiChatOutput,
   deleteAiChatSession,
   getAiChatSession,
   getAiChatSessions,
@@ -147,6 +148,46 @@ const RESUME_RETRY_NOTICE = "暂时无法确认后台任务状态，正在自动
 const PENDING_STEERING_PREFIX = "ai-chat-pending-steering:";
 const STEERING_RETRY_NOTICE =
   "补充指令暂未确认，已保留；重新连接后将按原标识重试。";
+function ResumeDetails({ session }: { session: AIChatSession }) {
+  const usage = session.resumable_output_usage;
+  const tokens = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+      ? String(value)
+      : "未知";
+  return (
+    <div aria-label="本次续写的范围和用量">
+      {session.resumable_output_mode === "plain_text" ? (
+        <p>安全范围：仅继续生成纯文本回答，不执行工具或外部操作。</p>
+      ) : session.resumable_output_mode === "verified_read_only" ? (
+        <p>
+          安全范围：只使用已经重新验证的只读中间证据继续生成回答，不重放工具或写入操作。
+        </p>
+      ) : (
+        <p>安全范围：未提供详情，能否继续由服务端再次校验。</p>
+      )}
+      {usage ? (
+        <>
+          <p>
+            输出用量（tokens）：已用 {tokens(usage.output_charged)} / 上限{" "}
+            {tokens(usage.output_limit)}； 未回执预留{" "}
+            {usage.output_pending_reserved === null
+              ? "未核对 / 已封存"
+              : tokens(usage.output_pending_reserved)}
+            ； 可用余额 {tokens(usage.output_remaining)}。
+          </p>
+          <p>
+            输入用量（tokens）：已上报 {tokens(usage.input_reported)}；输入估算{" "}
+            {tokens(usage.input_estimate)}。
+            仅统计已上报的输入，未上报部分未知；不预测下一轮，也不是输入硬上限。
+          </p>
+        </>
+      ) : (
+        <p>尚无可核对的用量数据。</p>
+      )}
+    </div>
+  );
+}
+
 export function AIChatView({
   onBack,
   onOpenSettings,
@@ -345,6 +386,9 @@ export function AIChatView({
       depth,
     });
   const resumeTimersRef = useRef(new Map<string, number>());
+  const outputResumeCursors = useRef(
+    new Map<string, { taskId: string; afterSequence: number }>(),
+  );
   const lifecycleRef = useRef({ mounted: false, epoch: 0 });
   const consumePendingRef = useRef<(() => void) | null>(null);
   const handledWorkspaceRequestRef = useRef<string | null>(null);
@@ -525,6 +569,7 @@ export function AIChatView({
           value.state !== "model_call" &&
           value.state !== "retrying" &&
           value.state !== "continuing" &&
+          value.state !== "long_thread" &&
           value.state !== "waiting_confirmation" &&
           value.state !== "recovering" &&
           value.state !== "output_loop_blocked"
@@ -538,6 +583,7 @@ export function AIChatView({
             status: {
               state: value.state,
               step: number("step"),
+              step_limit: number("step_limit"),
               attempt: number("attempt"),
               max_attempts: number("max_attempts"),
               reason:
@@ -911,6 +957,39 @@ export function AIChatView({
   const applySession = useCallback(
     (session: AIChatSession) => {
       let snapshot = mergeSession(session);
+      const serverTask = session.active_task;
+      const serverCursor = serverTask?.after_sequence;
+      snapshot.resumable_output_usage = session.resumable_output_usage ?? null;
+      snapshot.resumable_output_mode = session.resumable_output_mode ?? null;
+      snapshot.resumable_output_revision =
+        session.resumable_output_revision ?? null;
+      snapshot.resumable_output_task_id =
+        session.resumable_output_task_id ?? null;
+      if (
+        serverTask &&
+        typeof serverCursor === "number" &&
+        Number.isSafeInteger(serverCursor) &&
+        serverCursor >= 0
+      ) {
+        outputResumeCursors.current.set(session.id, {
+          taskId: serverTask.id,
+          afterSequence: serverCursor,
+        });
+        // The same ID can be active again in a new execution.
+        snapshot.active_task = serverTask;
+      }
+      if (snapshot.resumable_output_task_id) {
+        clearPersistedChatTask(session.id, snapshot.resumable_output_task_id);
+        if (
+          resumeRetryRef.current.get(session.id)?.taskId ===
+          snapshot.resumable_output_task_id
+        ) {
+          resumeRetryRef.current.delete(session.id);
+          const timer = resumeTimersRef.current.get(session.id);
+          if (timer !== undefined) window.clearTimeout(timer);
+          resumeTimersRef.current.delete(session.id);
+        }
+      }
       const retry = resumeRetryRef.current.get(session.id);
       const lastMessage = session.messages[session.messages.length - 1];
       let lastUser: AIChatMessage | undefined;
@@ -944,6 +1023,22 @@ export function AIChatView({
         snapshot.active_task = null;
       }
       reconcileChatTask(snapshot);
+      if (
+        serverTask &&
+        typeof serverCursor === "number" &&
+        Number.isSafeInteger(serverCursor) &&
+        serverCursor >= 0
+      ) {
+        const saved = readPersistedChatTask(session.id);
+        if (saved?.taskId === serverTask.id) {
+          const request: PendingChatRequest & { outputAfterSequence: number } =
+            {
+              ...saved.request,
+              outputAfterSequence: serverCursor,
+            };
+          persistChatTask(serverTask.id, request);
+        }
+      }
       if (
         activeSessionIdRef.current &&
         activeSessionIdRef.current !== session.id
@@ -1004,6 +1099,9 @@ export function AIChatView({
       const sequence = ++sessionLoadSequenceRef.current;
       setLoading(true);
       setError(null);
+      setActive((current) =>
+        current ? { ...current, resumable_output_task_id: null } : current,
+      );
       try {
         const session = await getAiChatSession(sessionId);
         if (sequence !== sessionLoadSequenceRef.current) return;
@@ -1474,9 +1572,10 @@ export function AIChatView({
     for (const request of queued)
       preserveSteeringDraft(request, "尚未提交的补充指令已保留为草稿。");
     setActive((current) =>
-      current
+      current?.id === sessionId
         ? {
             ...current,
+            resumable_output_task_id: null,
             messages: current.messages.filter(
               (message) => !queuedIds.has(message.id),
             ),
@@ -1485,24 +1584,46 @@ export function AIChatView({
     );
   };
   async function runSubmission(
-    request: PendingChatRequest,
+    request: PendingChatRequest & { outputAfterSequence?: number },
     resumeTaskId: string | null = null,
+    mode: "attach" | { revision: string } = "attach",
   ) {
-    if (!lifecycleRef.current.mounted) return;
+    if (!lifecycleRef.current.mounted || (mode !== "attach" && !resumeTaskId))
+      return;
     const epoch = lifecycleRef.current.epoch;
+    const cursor = outputResumeCursors.current.get(request.sessionId);
+    const afterSequence =
+      resumeTaskId && cursor?.taskId === resumeTaskId
+        ? cursor.afterSequence
+        : request.outputAfterSequence;
+    const dispatchingContinuation = mode !== "attach";
+    const outputContinuation =
+      dispatchingContinuation || afterSequence !== undefined;
     const readingCompletedResult = Boolean(
-      resumeTaskId &&
+      !dispatchingContinuation &&
+        resumeTaskId &&
         completedResultIssuesRef.current.get(request.sessionId)?.taskId ===
           resumeTaskId,
     );
     const attachmentIds = request.attachments.map(
       (attachment) => attachment.id,
     );
-    const task = sessionTasks.begin(request.sessionId, resumeTaskId);
+    const task = sessionTasks.begin(
+      request.sessionId,
+      dispatchingContinuation ? null : resumeTaskId,
+    );
     if (!task) return;
+    if (dispatchingContinuation) {
+      resumeRetryRef.current.delete(request.sessionId);
+      const timer = resumeTimersRef.current.get(request.sessionId);
+      if (timer !== undefined) window.clearTimeout(timer);
+      resumeTimersRef.current.delete(request.sessionId);
+      clearPersistedChatTask(request.sessionId, resumeTaskId);
+      forgetCompletedResult(request.sessionId, resumeTaskId);
+    }
     updateSession(request.sessionId, (current) =>
       current?.id === request.sessionId
-        ? { ...current, active_task: null }
+        ? { ...current, active_task: null, resumable_output_task_id: null }
         : current,
     );
     const { controller, pollController } = task;
@@ -1510,10 +1631,10 @@ export function AIChatView({
       lifecycleRef.current.mounted &&
       lifecycleRef.current.epoch === epoch &&
       !pollController.signal.aborted;
-    let trackedTaskId = resumeTaskId;
+    let trackedTaskId = dispatchingContinuation ? null : resumeTaskId;
     let retryScheduled = false;
     if (activeSessionIdRef.current === request.sessionId) setCanRetry(false);
-    if (resumeTaskId) {
+    if (resumeTaskId && !outputContinuation) {
       restorePendingSteering(request.sessionId);
       void flushSteering(request.sessionId, resumeTaskId);
       updateSession(request.sessionId, (current) => {
@@ -1544,54 +1665,84 @@ export function AIChatView({
     try {
       let result: AIChatSendResult | undefined;
       try {
-        result = resumeTaskId
-          ? await resumeAiChatMessageTask(request.sessionId, resumeTaskId, {
-              signal: controller.signal,
-              pollSignal: pollController.signal,
-            })
-          : attachmentIds.length > 0
-            ? await sendAiChatMessage(
+        result =
+          dispatchingContinuation && resumeTaskId
+            ? await continueAiChatOutput(
                 request.sessionId,
-                request.text,
-                request.model,
-                request.depth,
-                request.presetId,
-                attachmentIds,
+                resumeTaskId,
+                mode.revision,
                 {
                   signal: controller.signal,
                   pollSignal: pollController.signal,
-                  skillIds: request.skillIds,
-                  onTaskStart: (taskId) => {
-                    trackedTaskId = taskId;
-                    if (ownsUi())
-                      sessionTasks.update(request.sessionId, { taskId });
-                    if (typeof window !== "undefined")
-                      persistChatTask(taskId, request);
-                    if (ownsUi()) void flushSteering(request.sessionId, taskId);
+                  onTaskStart: (startedAfterSequence) => {
+                    trackedTaskId = resumeTaskId;
+                    if (!ownsUi()) return;
+                    outputResumeCursors.current.set(request.sessionId, {
+                      taskId: resumeTaskId,
+                      afterSequence: startedAfterSequence,
+                    });
+                    sessionTasks.update(request.sessionId, {
+                      taskId: resumeTaskId,
+                    });
+                    const continuedRequest: typeof request = {
+                      ...request,
+                      outputAfterSequence: startedAfterSequence,
+                    };
+                    persistChatTask(resumeTaskId, continuedRequest);
                   },
                 },
               )
-            : await sendAiChatMessage(
-                request.sessionId,
-                request.text,
-                request.model,
-                request.depth,
-                request.presetId,
-                undefined,
-                {
+            : resumeTaskId
+              ? await resumeAiChatMessageTask(request.sessionId, resumeTaskId, {
                   signal: controller.signal,
                   pollSignal: pollController.signal,
-                  skillIds: request.skillIds,
-                  onTaskStart: (taskId) => {
-                    trackedTaskId = taskId;
-                    if (ownsUi())
-                      sessionTasks.update(request.sessionId, { taskId });
-                    if (typeof window !== "undefined")
-                      persistChatTask(taskId, request);
-                    if (ownsUi()) void flushSteering(request.sessionId, taskId);
-                  },
-                },
-              );
+                  ...(afterSequence !== undefined ? { afterSequence } : {}),
+                })
+              : attachmentIds.length > 0
+                ? await sendAiChatMessage(
+                    request.sessionId,
+                    request.text,
+                    request.model,
+                    request.depth,
+                    request.presetId,
+                    attachmentIds,
+                    {
+                      signal: controller.signal,
+                      pollSignal: pollController.signal,
+                      skillIds: request.skillIds,
+                      onTaskStart: (taskId) => {
+                        trackedTaskId = taskId;
+                        if (ownsUi())
+                          sessionTasks.update(request.sessionId, { taskId });
+                        if (typeof window !== "undefined")
+                          persistChatTask(taskId, request);
+                        if (ownsUi())
+                          void flushSteering(request.sessionId, taskId);
+                      },
+                    },
+                  )
+                : await sendAiChatMessage(
+                    request.sessionId,
+                    request.text,
+                    request.model,
+                    request.depth,
+                    request.presetId,
+                    undefined,
+                    {
+                      signal: controller.signal,
+                      pollSignal: pollController.signal,
+                      skillIds: request.skillIds,
+                      onTaskStart: (taskId) => {
+                        trackedTaskId = taskId;
+                        if (ownsUi())
+                          sessionTasks.update(request.sessionId, { taskId });
+                        if (typeof window !== "undefined")
+                          persistChatTask(taskId, request);
+                        if (ownsUi())
+                          void flushSteering(request.sessionId, taskId);
+                      },
+                    },
+                  );
       } catch (reason) {
         const completedError = reason as {
           category?: string;
@@ -1753,7 +1904,8 @@ export function AIChatView({
           });
         if (
           !replacedUser &&
-          (!readingCompletedResult || typeof user?.id === "string")
+          (!(readingCompletedResult || outputContinuation) ||
+            typeof user?.id === "string")
         )
           messages.push(userMessage);
         messages.push(assistantMessage);
@@ -1761,6 +1913,7 @@ export function AIChatView({
           ...current,
           ...(completion?.session?.id === current.id ? completion.session : {}),
           active_task: null,
+          resumable_output_task_id: null,
           messages,
           traces: [
             ...current.traces.filter(
@@ -1889,6 +2042,56 @@ export function AIChatView({
             }
           : current,
       );
+      if (category === "interrupted" && !controller.signal.aborted) {
+        try {
+          const session = await getAiChatSession(request.sessionId);
+          if (!ownsUi()) return;
+          if (
+            session.id === request.sessionId &&
+            !session.active_task &&
+            session.resumable_output_task_id === trackedTaskId &&
+            trackedTaskId
+          ) {
+            updateSession(request.sessionId, (current) =>
+              current
+                ? {
+                    ...current,
+                    resumable_output_task_id: trackedTaskId,
+                    resumable_output_usage:
+                      session.resumable_output_usage ?? null,
+                    resumable_output_mode:
+                      session.resumable_output_mode ?? null,
+                    resumable_output_revision:
+                      session.resumable_output_revision ?? null,
+                  }
+                : current,
+            );
+            if (activeSessionIdRef.current === request.sessionId)
+              setError(null);
+            return;
+          }
+        } catch {
+          // No authoritative candidate: do not offer output continuation.
+        }
+      }
+      if (outputContinuation) {
+        // A rejected continuation must never populate the ordinary resend flow.
+        if (activeSessionIdRef.current === request.sessionId) {
+          setCanRetry(false);
+          const code =
+            reason instanceof Error && "code" in reason ? reason.code : null;
+          setError(
+            code === "resume_cancelled" || category === "cancelled"
+              ? "已取消：原任务不能继续。"
+              : code === "resume_unavailable"
+                ? "已失效：此续写入口不再可用。请重新打开对话查看当前状态。"
+                : reason instanceof Error
+                  ? reason.message
+                  : "无法确认续写状态，请重新打开对话。",
+          );
+        }
+        return;
+      }
       const failed: FailedChatRequest = {
         request,
         message:
@@ -1959,9 +2162,15 @@ export function AIChatView({
     }
   }
   useEffect(() => {
-    if (loading || !active) return;
-    restorePendingSteering(active.id);
+    if (loading || !active || active.resumable_output_task_id) return;
     const taskId = sessionTasks.tasks.current.get(active.id)?.taskId;
+    const cursor = outputResumeCursors.current.get(active.id);
+    if (
+      cursor &&
+      (cursor.taskId === taskId || cursor.taskId === active.active_task?.id)
+    )
+      return;
+    restorePendingSteering(active.id);
     if (taskId) void flushSteering(active.id, taskId);
     else {
       const request = pendingQueueRef.current.find(
@@ -1975,6 +2184,7 @@ export function AIChatView({
     if (
       loading ||
       !active ||
+      active.resumable_output_task_id ||
       sessionTasks.tasks.current.has(active.id) ||
       completedResultIssuesRef.current.has(active.id) ||
       resumeTimersRef.current.has(active.id)
@@ -2217,6 +2427,18 @@ export function AIChatView({
     presets.find((preset) => preset.id === selectedPresetId) ?? null;
   const hasMessages = Boolean(active?.messages.length);
   const visibleBusy = busy;
+  const candidate = active?.resumable_output_task_id;
+  const revision = active?.resumable_output_revision;
+  const continuationTaskId =
+    !loading &&
+    !busy &&
+    typeof candidate === "string" &&
+    candidate.trim() &&
+    typeof revision === "string" &&
+    revision.length === 64 &&
+    !/[^a-f0-9]/.test(revision)
+      ? candidate
+      : null;
   const completedResultIssue = active
     ? completedResultIssues.get(active.id)
     : null;
@@ -2231,6 +2453,7 @@ export function AIChatView({
       !error &&
       !canRetry &&
       !completedResultIssue &&
+      !continuationTaskId &&
       active &&
       !failedRequestsRef.current.has(active.id) &&
       active.messages[active.messages.length - 1]?.role === "user",
@@ -2451,6 +2674,44 @@ export function AIChatView({
               <PanelRightOpen aria-hidden="true" />
             </Button>
           </header>
+
+          {active && continuationTaskId && revision && (
+            <section className="ai-result-notice" aria-label="续写原回答">
+              <strong>可继续</strong>
+              <p>上一次回答中断，可以从原任务继续。</p>
+              <ResumeDetails session={active} />
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() => {
+                  if (
+                    activeSessionIdRef.current !== active.id ||
+                    sessionTasks.tasks.current.has(active.id)
+                  )
+                    return;
+                  setError(null);
+                  void runSubmission(
+                    {
+                      sessionId: active.id,
+                      // The backend owns the original message; do not guess
+                      // which message belongs to the task from chat history.
+                      text: "",
+                      optimisticId: `output-user-${continuationTaskId}`,
+                      attachments: [],
+                      model: active.model as AIModel,
+                      depth: active.thinking_depth,
+                      presetId: active.preset_id,
+                    },
+                    continuationTaskId,
+                    { revision },
+                  );
+                }}
+              >
+                继续回答
+              </Button>
+            </section>
+          )}
 
           {dragActive && (
             <div className="ai-file-drop-overlay" role="status">

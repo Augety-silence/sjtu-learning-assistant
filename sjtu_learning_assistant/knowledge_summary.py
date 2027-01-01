@@ -130,6 +130,7 @@ class SummaryCompiler(StudyCompiler):
                  *, review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
                  content_recovery: bool = False, auto_execute_errors: bool = False,
                  max_summary_chars: int = MAX_SUMMARY_CHARS,
+                 retry_attempt: int = 0,
                  authorized_recovery=None):
         super().__init__(request, cached, commit, SUMMARY_VERSION)
         self.prefix = 'summary/' + hashlib.sha256(SUMMARY_VERSION.encode()).hexdigest()[:12] + '/'
@@ -143,6 +144,7 @@ class SummaryCompiler(StudyCompiler):
         self._stats_lock = threading.Lock()
         self.auto_recovery = auto_recovery
         self.auto_execute_errors = auto_execute_errors
+        self.retry_attempt = max(0, int(retry_attempt))
         self.max_summary_chars = max(200, min(MAX_SUMMARY_CHARS, int(max_summary_chars)))
         # 只由显式选择失败资料的恢复工具或自动错误执行开启；日常轮询不追加内容修复额度。
         self.content_recovery = content_recovery or (auto_execute_errors and authorized_recovery is None)
@@ -619,7 +621,11 @@ class SummaryCompiler(StudyCompiler):
                     review = self._review(name + '-visual-repair-' + source_identity + '-review.json', {**data, 'draft': draft})
         if not review['approved'] and self.auto_execute_errors and self.authorized_recovery is None:
             for round_number in (1, 2):
+                # 每次同步重试必须产生新的缓存身份，否则会反复回放同一份被拒绝的
+                # 草稿/审校结果（0 次模型调用），最终耗尽重试额度并误判为已暂停。
                 auto_data = {**data, 'draft': draft, 'corrections': review['issues'], 'auto_review_round': round_number}
+                if self.retry_attempt:
+                    auto_data['auto_retry_attempt'] = self.retry_attempt
                 auto_id = hashlib.sha256(json.dumps(auto_data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
                 auto_name = f'{name}-auto-review-v1-r{round_number}-{auto_id}'
                 try:

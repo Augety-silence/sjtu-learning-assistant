@@ -597,6 +597,32 @@ class AutoExecuteSummaryCompilerTests(unittest.TestCase):
         self.assertEqual(4, review_count["n"])
         self.assertIn(("qwen3.8-27b", False), seen_models)
 
+    def test_auto_review_retry_attempt_does_not_replay_cached_rejection(self):
+        cache = {}
+        data = {"pages": [{"page": 1, "source_text": "对偶规划与灵敏度分析。"}], "topic_ids": []}
+        calls = {"writer": 0, "review": 0}
+
+        def request(model, prompt, content):
+            if prompt.startswith(CONCISE_REVIEW_PROMPT):
+                calls["review"] += 1
+                return json.dumps({"approved": False, "issues": ["第1页：需补充适用条件"]})
+            calls["writer"] += 1
+            return knowledge_response(model, prompt, content)
+
+        first = SummaryCompiler(request, cache.get, cache.update, auto_recovery=True, auto_execute_errors=True)
+        with self.assertRaises(ValueError):
+            first._summary("part-retry", data, [1], [])
+        first_calls = (calls["writer"], calls["review"])
+
+        second = SummaryCompiler(
+            request, cache.get, cache.update, auto_recovery=True, auto_execute_errors=True, retry_attempt=1
+        )
+        with self.assertRaises(ValueError):
+            second._summary("part-retry", data, [1], [])
+        # 新的重试轮次必须重新调用写作与审校，而不是 0 次调用回放旧拒绝缓存。
+        self.assertGreater(calls["writer"], first_calls[0])
+        self.assertGreater(calls["review"], first_calls[1])
+
     def test_auto_execute_recover_step2_requests_full_json_and_works_without_auto_recovery_flag(self):
         cache = {}
         data = {"pages": [{"page": 1, "source_text": "对偶规划与灵敏度分析。"}], "topic_ids": []}

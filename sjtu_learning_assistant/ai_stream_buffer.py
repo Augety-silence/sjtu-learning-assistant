@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any, Callable
+
+
+# Buffered chunks can share a recent check; publishing any event checks afresh.
+_BUFFERED_CANCEL_CHECK_SECONDS = 0.05
 
 
 class AIStreamEventBuffer:
@@ -14,9 +19,12 @@ class AIStreamEventBuffer:
         *,
         interval: float = 0.1,
         timer_factory: Callable[..., Any] = threading.Timer,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._emit = emit
         self._check_active = check_active
+        self._clock = clock
+        self._next_check = float('-inf')
         self._interval = interval
         self._timer_factory = timer_factory
         self._lock = threading.RLock()
@@ -41,11 +49,15 @@ class AIStreamEventBuffer:
             self._timer.cancel()
             self._timer = None
 
+    def _publish(self, kind: str, payload: dict[str, Any]) -> None:
+        self._check_active()
+        self._next_check = self._clock() + _BUFFERED_CANCEL_CHECK_SECONDS
+        self._emit(kind, payload)
+
     def _flush(self, kind: str) -> None:
         if not self._parts[kind]:
             return
-        self._check_active()
-        self._emit(kind, {"delta": "".join(self._parts[kind])})
+        self._publish(kind, {"delta": "".join(self._parts[kind])})
         self._parts[kind].clear()
         self._lengths[kind] = 0
 
@@ -71,12 +83,14 @@ class AIStreamEventBuffer:
                 raise self._error
             if self._closed:
                 return
-            self._check_active()
             if kind not in self._parts:
                 self._flush_all()
-                self._emit(kind, payload)
+                self._publish(kind, payload)
                 return
             delta = payload.get("delta")
+            if self._clock() >= self._next_check:
+                self._check_active()
+                self._next_check = self._clock() + _BUFFERED_CANCEL_CHECK_SECONDS
             if type(delta) is not str or not delta:
                 return
             self._parts[kind].append(delta)

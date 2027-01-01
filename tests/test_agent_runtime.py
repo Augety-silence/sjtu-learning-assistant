@@ -1009,6 +1009,41 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("可以回复“继续”", result.content)
         self.assertEqual(4, len(client.requests))
 
+    def test_truncated_tool_calls_are_not_executed_and_are_retried(self) -> None:
+        cut = {
+            "content": "准备写入",
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "list_courses", "arguments": "{}"}}],
+            "response_metadata": {"finish_reason": "length"},
+        }
+        client = ScriptedClient([
+            cut,
+            {"content": "已精简完成。", "tool_calls": [], "response_metadata": {"finish_reason": "stop"}},
+        ])
+        result = AgentLoop(client, self.registry, preset("list_courses")).run(
+            [{"role": "user", "content": "整理课程"}], user_text="整理课程", max_tokens=5, temperature=0
+        )
+        self.assertEqual("completed", result.status)
+        self.assertEqual("准备写入已精简完成。", result.content)
+        self.assertEqual([], [run for run in result.tool_runs if run.get("phase") == "model"])
+        self.assertEqual(2, len(client.requests))
+        second = client.requests[1][0]
+        self.assertTrue(any("工具调用未执行" in str(m.get("content")) for m in second if m.get("role") == "user"))
+
+    def test_truncated_empty_content_still_continues(self) -> None:
+        cut = {"content": "", "tool_calls": [], "response_metadata": {"finish_reason": "length"}}
+        client = ScriptedClient([
+            cut,
+            {"content": "精简答案。", "tool_calls": [], "response_metadata": {"finish_reason": "stop"}},
+        ])
+        result = AgentLoop(client, self.registry, preset("list_courses")).run(
+            [{"role": "user", "content": "解释一下"}], user_text="解释一下", max_tokens=5, temperature=0
+        )
+        self.assertEqual("completed", result.status)
+        self.assertEqual("精简答案。", result.content)
+        self.assertEqual(2, len(client.requests))
+        second = client.requests[1][0]
+        self.assertTrue(any("没有返回正文" in str(m.get("content")) for m in second if m.get("role") == "user"))
+
     def test_tool_context_omission_is_reflected_in_trace(self) -> None:
         class LargeResultRegistry:
             def definitions(self, _allowed):
@@ -1136,31 +1171,63 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual("模型长时间没有响应", statuses[1]["reason"])
         self.assertEqual((2, 3), (statuses[1]["attempt"], statuses[1]["max_attempts"]))
 
-    def test_stream_failure_after_partial_output_is_not_retried(self) -> None:
+    def test_partial_stream_continues_from_anchor_without_replaying_prefix(self) -> None:
+        anchor = '已经输出的背景与第一段结论。'
         class PartialClient:
             supports_streaming = True
-
-            def __init__(inner_self):
-                inner_self.calls = 0
-
-            def chat_completion_stream(inner_self, messages, **kwargs):
-                inner_self.calls += 1
-                kwargs["on_delta"]("content", "已经输出一半")
-                error = AIClassificationError("AI 流式请求超时，请稍后重试。", category="timeout")
-                error.emitted_output = True
-                raise error
-
+            calls = 0
+            def chat_completion_stream(inner, messages, **kwargs):
+                inner.calls += 1
+                if inner.calls == 1:
+                    kwargs['on_delta']('content', anchor)
+                    raise AIClassificationError('连接中断', category='network')
+                self.assertFalse(kwargs['tools'])
+                self.assertTrue(any(m['content'] == anchor for m in messages if m['role'] == 'assistant'))
+                return dict(content=anchor+'以下是第二段。', tool_calls=[])
         client = PartialClient()
-        with self.assertRaises(AIClassificationError):
-            AgentLoop(client, self.registry, preset("list_courses"), sleeper=lambda _s: None).run(
-                [{"role": "user", "content": "你好"}],
-                user_text="你好",
-                max_tokens=500,
-                temperature=0,
-                event_callback=lambda *_args: None,
-            )
-        # 已经向界面输出过文字时重试会产生重复内容，必须直接把错误交给用户。
-        self.assertEqual(1, client.calls)
+        result = AgentLoop(client, self.registry, preset('list_courses')).run(
+            [{'role':'user','content':'你好'}], user_text='你好', max_tokens=500, temperature=0)
+        self.assertEqual(('completed', anchor+'以下是第二段。', 2), (result.status, result.content, client.calls))
+
+    def test_resumed_checkpoint_no_progress_never_executes_tools_or_loses_prefix(self):
+        anchor = '第一阶段的结果已经明确。'
+        for response, limit in ((dict(content=anchor, tool_calls=[]), 2),
+                                (dict(content='', tool_calls=[{'function': {'name':'list_courses'}}]), 1)):
+            checkpoints = []
+            control = SimpleNamespace(output_resume={'text':anchor,'continuations':4},
+                save_output_checkpoint=lambda text, **meta: checkpoints.append((text,meta['continuations'])),
+                clear_output_checkpoint=lambda: checkpoints.append('cleared'),
+                check_request=lambda:None)
+            class GuardedClient(ScriptedClient):
+                def chat_completion(self, *args, **kwargs):
+                    # A process exiting inside the call must already see this attempt consumed.
+                    self_test.assertEqual((anchor, 5 + len(self.requests)), checkpoints[-1])
+                    return super().chat_completion(*args, **kwargs)
+            self_test = self
+            client = GuardedClient([response]*2)
+            result = AgentLoop(client,self.registry,preset('list_courses')).run(
+                [{'role':'user','content':'继续'}],user_text='继续',max_tokens=200,temperature=0,steering_control=control)
+            self.assertEqual(limit, len(client.requests))
+            self.assertFalse(any(options['tools'] for _,options in client.requests))
+            self.assertEqual(1,result.content.count(anchor))
+            self.assertNotEqual('completed',result.status)
+            self.assertEqual((),result.tool_runs)
+            self.assertEqual(bool(response['tool_calls']), checkpoints[-1] == 'cleared')
+
+    def test_resumed_checkpoint_budget_refusal_returns_accumulated_answer(self):
+        from sjtu_learning_assistant.ai_tasks import AIBudgetExceeded
+        class NoBudget:
+            def chat_completion(self,*args,**kwargs):
+                raise AIBudgetExceeded('本任务已达到输出 Token 预算。')
+        saved = []
+        control = SimpleNamespace(output_resume={'text':'已接受的第一节。','continuations':3},
+            save_output_checkpoint=lambda text, **meta: saved.append(text), check_request=lambda:None)
+        result = AgentLoop(NoBudget(),self.registry,preset('list_courses')).run([],user_text='长篇解释',
+            max_tokens=1000,temperature=0,steering_control=control)
+        self.assertTrue(result.content.startswith('已接受的第一节。'))
+        self.assertIn('预算',result.content)
+        self.assertEqual('max_steps',result.status)
+
 
     def test_non_retryable_and_exhausted_errors_surface_without_extra_calls(self) -> None:
         class FailingClient:
@@ -1228,6 +1295,44 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual("查数据", result["reasoning_content"])
         self.assertEqual(definitions, seen[0]["tools"])
         self.assertEqual("auto", seen[0]["tool_choice"])
+
+    def test_long_thread_extends_when_each_round_makes_new_progress(self) -> None:
+        with Session(self.engine) as session, session.begin():
+            course_id = session.scalar(select(Course.id).where(Course.source_id == 'course-1'))
+            for i in range(7):
+                session.add(CourseFile(source_id=f'progress-{i}', course_id=course_id,
+                                       display_name=f'主题{i}.pdf', is_active=True, raw_data={},
+                                       last_seen_at=datetime.now(timezone.utc)))
+        calls = [{"content": "", "reasoning_content": None, "tool_calls": [
+            {"id": f"q{i}", "type": "function", "function": {
+                "name": "search_course_files", "arguments": json.dumps({"query": f"主题{i}", "limit": 1})}}]}
+            for i in range(7)]
+        client = ScriptedClient([*calls, {"content": "已汇总七个主题。", "tool_calls": []}])
+        events: list[tuple[str, dict]] = []
+        result = AgentLoop(client, self.registry, preset("search_course_files")).run(
+            [{"role": "user", "content": "依次检索全部主题并汇总"}], user_text="依次检索全部主题并汇总",
+            max_tokens=500, temperature=0,
+            event_callback=lambda kind, payload: events.append((kind, payload)),
+        )
+        self.assertEqual("completed", result.status)
+        self.assertEqual("已汇总七个主题。", result.content)
+        self.assertEqual(8, result.steps)
+        self.assertEqual(8, len(client.requests))
+        extended = [payload for kind, payload in events if kind == "status" and payload.get("state") == "long_thread"]
+        self.assertTrue(extended and extended[0]["step_limit"] > 6)
+
+    def test_long_thread_does_not_extend_on_distinct_empty_queries(self) -> None:
+        calls = [{"content": "", "tool_calls": [{"id": f"empty{i}", "type": "function", "function": {
+            "name": "search_course_files", "arguments": json.dumps({"query": f"没有这个标题{i}"})}}]}
+            for i in range(5)]
+        client = ScriptedClient([*calls, {"content": "未检索到资料。", "tool_calls": []}])
+        events = []
+        result = AgentLoop(client, self.registry, preset("search_course_files")).run(
+            [{"role": "user", "content": "依次检索全部主题并汇总"}], user_text="依次检索全部主题并汇总",
+            max_tokens=500, temperature=0, event_callback=lambda kind, payload: events.append((kind, payload)),
+        )
+        self.assertEqual(6, result.steps)
+        self.assertFalse(any(payload.get('state') == 'long_thread' for kind, payload in events if kind == 'status'))
 
     def test_max_steps_is_bounded(self) -> None:
         call = {"content": "", "reasoning_content": None, "tool_calls": [{"id": "x", "type": "function", "function": {"name": "list_courses", "arguments": "{}"}}]}

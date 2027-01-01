@@ -61,9 +61,18 @@ def diagnose_source(source: Path, path: Path, target: Path, item: dict):
         if root.exists():
             if not _safe(target, root):
                 return _result('manifest_corrupt', item)
+            manifests = 0
             for index, directory in enumerate(root.iterdir()):
-                if index >= 20:
+                if index >= 1000:
+                    return _result('local_scan_limited', item)
+                if not _safe(target, directory) or not directory.is_dir():
                     return _result('manifest_corrupt', item)
+                if next(directory.iterdir(), None) is None:
+                    # 空检查点不消耗 manifest 检查额度。
+                    continue
+                manifests += 1
+                if manifests > 20:
+                    return _result('local_scan_limited', item)
                 manifest = directory / 'manifest.json'
                 if not _safe(target, manifest):
                     return _result('manifest_corrupt', item)

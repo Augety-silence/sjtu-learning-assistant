@@ -12,10 +12,13 @@ import time
 import uuid
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
+from .archive_service import ArchiveSizeExceeded
+from .cloud_storage.errors import CloudAuthError, CloudIntegrityError, CloudNetworkError, CloudNotFoundError
 from .course_scope import latest_term_courses, term_identity, scoped_database_ids
-from .streaming_storage import download_window, place_original, StoragePaused, low_power, remaining
+from .streaming_storage import (download_window, place_original, StoragePaused, low_power, remaining,
+                                is_disk_pressure, pause_on_disk_pressure, sync_directory_chain)
 from .models import Course, CourseFile, SyncState
 from .path_safety import is_macos_system_alias
 
@@ -23,6 +26,93 @@ SOURCE = 'current-term-md'
 OUTPUT = 'Knowledge Markdown/Current Term'
 MAX_FILE_BYTES = 500 * 1024**2
 CONVERSION_REVISION = 'local-text-html-ipynb-20261220-v1'
+
+# Public dependency labels, never raw provider errors, credentials or filesystem paths.
+_WAKE_ON = {
+    'unsupported_format': ('source_version', 'converter_revision'),
+    'content_unreadable': ('source_version', 'converter_revision'),
+    'too_large': ('source_version',), 'auth_required': ('cloud_credentials',),
+    'cloud_not_found': ('remote_identity', 'source_version'),
+    'cloud_integrity': ('remote_identity', 'source_version'),
+    'network_error': ('retry_deadline',), 'storage_paused': ('space_available',),
+    'verification_failed': ('manual_review',), 'transfer_failed': ('manual_review',),
+    'conversion_failed': ('manual_review',),
+}
+_MATERIAL_LIMIT = 50
+
+
+def _conversion_failure(exc):
+    from .document_text import DocumentTextError
+    if isinstance(exc, (DocumentTextError, UnicodeError)):
+        return 'content_unreadable'
+    return 'conversion_failed'
+
+
+def _material_state(root, key, file, job, observed=None):
+    """Report receipts and verified results, never infer Markdown from original availability."""
+    job = job or {}
+    original = ('local' if job.get('original_archive', {}).get('local_path') or file.download_status == 'downloaded'
+                else 'cloud' if cloud_source(file) or job.get('original_archive', {}).get('cloud_path')
+                else 'cached' if job.get('temporary_fingerprint') and not job.get('cleaned') else 'available')
+    md, code = 'pending', None
+    state = job.get('state')
+    if state in {'complete', 'retained'}:
+        md = 'ready'
+    elif state == 'unsupported' or job.get('conversion_status') == 'unsupported':
+        md, code = 'unsupported', 'unsupported_format'
+    elif state in {'failed', 'archived_only'}:
+        code = job.get('transfer_error') or job.get('failure_code') or 'conversion_failed'
+        md = 'blocked' if job.get('transfer_error') else 'failed'
+        try:
+            if not job.get('cleaned') and job.get('temporary_path') and job.get('state') == 'failed':
+                # Only a stat during an unchanged scan; all re-conversions still hash
+                # the retained source before consuming the new converter revision.
+                p = safe_path(root, job['temporary_path'])
+                st = p.lstat()
+                fp = job['temporary_fingerprint']
+                if not stat.S_ISREG(st.st_mode) or [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns] != fp['identity']:
+                    raise ValueError('缓存原件发生变化。')
+        except (OSError, ValueError, KeyError, TypeError):
+            original, md, code = 'unverified', 'unverified', 'verification_failed'
+    if observed:
+        original = observed.get('original_status', original)
+        md = observed.get('md_status', md)
+        code = observed.get('failure_code', code)
+    if code is not None and code not in _WAKE_ON:
+        code = 'verification_failed'
+    wake_on = _WAKE_ON.get(code, ())
+    if code == 'network_error' and (job.get('transfer_attempts') or job.get('attempts', 0)) >= 3:
+        wake_on = ('manual_review',)
+    name = str(file.display_name or file.filename or '资料').replace('\\', '/').split('/')[-1]
+    name = ''.join(c for c in name if c.isprintable())[:120] or '资料'
+    return dict(id=key, name=name, original_status=original, md_status=md, failure_code=code, wake_on=list(wake_on))
+
+
+def cloud_source(file):
+    """只对已有归档登记选云盘；普通未下载课件仍走 Canvas。"""
+    return bool(file.cloud_path and file.cloud_backed_up_at is not None and file.cloud_size is not None)
+
+
+def cloud_identity(file):
+    if not cloud_source(file):
+        return None
+    # 不把云盘路径写入任务记录；绑定路径、大小和云备份时间。内容哈希独立校验。
+    values = [file.cloud_path, file.cloud_size, file.cloud_backed_up_at.isoformat()]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
+
+
+def transfer_failure(exc):
+    if isinstance(exc, ArchiveSizeExceeded):
+        return 'too_large', '原件超过 500 MiB 后台安全上限。'
+    if isinstance(exc, CloudAuthError):
+        return 'auth_required', '交大云盘未连接或授权已失效。'
+    if isinstance(exc, CloudNotFoundError):
+        return 'cloud_not_found', '登记的云盘原件不可用。'
+    if isinstance(exc, CloudIntegrityError):
+        return 'cloud_integrity', '云盘原件校验失败，未归档。'
+    if isinstance(exc, CloudNetworkError):
+        return 'network_error', '交大云盘读取中断，稍后重试。'
+    return 'transfer_failed', '本地原件归档未完成。'
 
 
 def safe_path(root: Path, relative: str = '') -> Path:
@@ -94,33 +184,54 @@ def selected_ids(session, scope):
 
 def _jobs(session, root: Path) -> dict[str, dict]:
     result = {}
-    for state in session.scalars(select(SyncState).where(SyncState.source == SOURCE)):
+    for key, cursor in session.execute(select(SyncState.resource, SyncState.cursor).where(
+            SyncState.source == SOURCE, SyncState.resource != 'scan')):
         try:
-            job = json.loads(state.cursor or '')
-            if type(job) is dict and job.get('schema') == 1 and job.get('root') == str(root) and job.get('key') == state.resource:
-                result[state.resource] = job
+            job = json.loads(cursor or '')
+            if type(job) is dict and job.get('schema') == 1 and job.get('root') == str(root) and job.get('key') == key:
+                result[key] = job
         except (ValueError, TypeError, RecursionError):
             continue
     return result
 
 
-def verify_md(root: Path, job: dict, *, full: bool = False) -> Path:
+def verify_md(root: Path, job: dict, *, full: bool = False, inventory_cache=None) -> Path:
+    """仅清单复扫允许命中已确认正文；发布、清理与首次校验始终重新读取。"""
     path = safe_path(root, job['md_path'])
-    actual = file_fingerprint(path)
-    expected = job['md_fingerprint']
-    if actual['sha256'] != expected['sha256'] or actual['size'] != expected['size']:
-        raise ValueError('MD 内容发生变化；临时原件已保留。')
+    from contextlib import nullcontext
+    from .knowledge_read_cache import read_scope
     from .compiled_knowledge import _read_bytes, CompiledKnowledgeError
+    expected = job['md_fingerprint']
     try:
-        readable = actual['size'] <= 24 * 1024**2 and bool(_read_bytes(path, 24 * 1024**2).decode('utf-8').strip())
-    except CompiledKnowledgeError as exc:
+        before = path.stat(follow_symlinks=False)
+        signature = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns,
+                     expected['size'], expected['sha256'])
+        # Windows 的路径 ctime 不可靠；刚写入或修改的文件也不接受元数据快路径。
+        cacheable = (not full and inventory_cache is not None and os.name != 'nt'
+                     and stat.S_ISREG(before.st_mode) and before.st_size == expected['size']
+                     and time.time_ns() - max(before.st_mtime_ns, before.st_ctime_ns) >= 50_000_000)
+        if not cacheable or inventory_cache.get(path) != signature:
+            # 用同一批字节核验哈希和可读性，发布和删除前不复用只读缓存。
+            with (read_scope(None) if full else nullcontext()):
+                payload = _read_bytes(path, 24 * 1024**2)
+            after = path.stat(follow_symlinks=False)
+            if (not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_ns
+                    or before.st_ctime_ns != after.st_ctime_ns or after.st_size != len(payload)
+                    or len(payload) != expected['size'] or hashlib.sha256(payload).hexdigest() != expected['sha256']):
+                raise ValueError('MD 内容发生变化；临时原件已保留。')
+            if not payload.decode('utf-8').strip():
+                raise ValueError('MD 为空或不可读；临时原件已保留。')
+            if cacheable:
+                if len(inventory_cache) >= 4096 and path not in inventory_cache:
+                    del inventory_cache[next(iter(inventory_cache))]
+                inventory_cache[path] = signature
+    except (CompiledKnowledgeError, UnicodeError) as exc:
         raise ValueError('MD 不可读；临时原件已保留。') from exc
-    if not readable:
-        raise ValueError('MD 为空或不可读；临时原件已保留。')
     for relative, expected_asset in job.get('assets', {}).items():
         asset = safe_path(root, relative)
         if full:
-            actual_asset = file_fingerprint(asset)
+            with read_scope(None):
+                actual_asset = file_fingerprint(asset)
             if any(actual_asset[k] != expected_asset[k] for k in ('size', 'sha256')):
                 raise ValueError('MD 资源校验失败；临时原件已保留。')
         elif not asset.is_file() or asset.stat().st_size != expected_asset['size']:
@@ -147,6 +258,29 @@ def verify_local_original(root: Path, file: CourseFile, job: dict) -> Path:
     return path
 
 
+def verify_archived_original(root, file, job, inventory_cache=None):
+    recorded = job['original_archive']
+    path = safe_path(root, Path(recorded['local_path']).relative_to(root).as_posix())
+    if file.local_path and path != local_original(root, file):
+        raise ValueError('本地归档身份变化。')
+    info = path.lstat()
+    expected = (job.get('temporary_fingerprint') or {}).get('size')
+    signature = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+                 expected, recorded['sha256'])
+    if not stat.S_ISREG(info.st_mode) or info.st_size != expected:
+        raise ValueError('本地归档大小或类型变化。')
+    stable = (inventory_cache is not None and os.name != 'nt'
+              and time.time_ns() - max(info.st_mtime_ns, info.st_ctime_ns) >= 50_000_000)
+    if stable and inventory_cache.get(path) == signature:
+        return
+    if file_fingerprint(path)['sha256'] != recorded['sha256']:
+        raise ValueError('本地归档内容变化。')
+    if stable:
+        if len(inventory_cache) >= 4096 and path not in inventory_cache:
+            del inventory_cache[next(iter(inventory_cache))]
+        inventory_cache[path] = signature
+
+
 def ready_records(engine, root: Path) -> list[dict]:
     if not callable(getattr(engine, 'connect', None)):
         return []
@@ -164,6 +298,8 @@ def ready_records(engine, root: Path) -> list[dict]:
                 verify_md(root, job)
                 if job.get('originally_downloaded') is True:
                     verify_local_original(root, pair[0], job)
+                elif job.get('original_archive', {}).get('local_path'):
+                    verify_archived_original(root, pair[0], job)
             except (ValueError, OSError, KeyError, TypeError, UnicodeError):
                 continue
             term, label = term_identity(pair[1].raw_data or {}, pair[1].term_name)
@@ -217,22 +353,25 @@ def validate_current_term_bootstrap(engine, archive_root: Path) -> bool:
             return value
 
         for job in jobs.values():
-            if job.get('state') not in {'complete', 'retained'}:
+            if job.get('state') not in {'complete', 'retained', 'archived_only'}:
                 continue  # 未完成残留不会进入白名单，扫描时保留并拒绝。
             expected_key = hashlib.sha256((str(root)+'\0'+job['source_id']+'\0'+job['version']).encode()).hexdigest()
             if job['key'] != expected_key or type(job.get('originally_downloaded')) is not bool:
                 return False
-            md = verify_md(root, job, full=True)
-            document_root = safe_path(root, f'{OUTPUT}/Documents/{job["key"]}')
-            if (md.name != 'document.md' or md.parent.parent != document_root
-                    or len(md.parent.name) != 32 or any(char not in '0123456789abcdef' for char in md.parent.name)):
-                return False
-            register(md, job['md_fingerprint'])
-            for relative, fingerprint in job.get('assets', {}).items():
-                asset = safe_path(root, relative)
-                if not asset.is_relative_to(md.parent / 'assets'):
+            if job['state'] != 'archived_only':
+                md = verify_md(root, job, full=True)
+                document_root = safe_path(root, f'{OUTPUT}/Documents/{job["key"]}')
+                if (md.name != 'document.md' or md.parent.parent != document_root
+                        or len(md.parent.name) != 32 or any(char not in '0123456789abcdef' for char in md.parent.name)):
                     return False
-                register(asset, fingerprint)
+                register(md, job['md_fingerprint'])
+                for relative, fingerprint in job.get('assets', {}).items():
+                    asset = safe_path(root, relative)
+                    if not asset.is_relative_to(md.parent / 'assets'):
+                        return False
+                    register(asset, fingerprint)
+            elif job.get('local_archive_revision') != 1 or not job.get('original_archive', {}).get('local_path'):
+                return False
             if job['originally_downloaded']:
                 if not job.get('cache') and not job.get('temporary_path'):
                     continue
@@ -294,23 +433,30 @@ def validate_current_term_bootstrap(engine, archive_root: Path) -> bool:
 
 class CurrentTermMarkdown:
     def __init__(self, engine, settings, downloader, *, converter=None, interval=300, sync_lock=None,
-                 recording_root=None, cloud=None, on_ready=None):
+                 recording_root=None, cloud=None, cloud_downloader=None, on_ready=None):
         self.recording_root, self.cloud, self.on_ready = recording_root, cloud, on_ready
+        self.cloud_downloader = cloud_downloader
         self._active_options = None
         self.engine, self.settings, self.downloader = engine, settings, downloader
 
         self.converter, self.interval, self.sync_lock = converter, interval, sync_lock
         self._stop, self._wake = threading.Event(), threading.Event()
+        self._cloud_credentials_changed = threading.Event()
         self._lock, self._thread = threading.Lock(), None
         self._active_root = None
-        self._status = dict(status='idle', total=0, existing=0, completed=0, pending=0, failed=0, unsupported=0, issues=[])
+        self._inventory_fingerprints = {}  # 只存元数据和已验证摘要，不保留正文。
+        self._retained_caches: tuple[Path, ...] = ()
+        self._status = dict(status='idle', total=0, existing=0, completed=0, pending=0, failed=0, unsupported=0,
+                            issues=[], material_states=[], material_states_total=0)
 
     def start(self):
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, name='current-term-md', daemon=True)
             self._thread.start()
 
-    def notify(self):
+    def notify(self, *, cloud_credentials_changed=False):
+        if cloud_credentials_changed:
+            self._cloud_credentials_changed.set()
         self._wake.set()
 
     def close(self):
@@ -365,10 +511,12 @@ class CurrentTermMarkdown:
             state.status = 'success' if job['state'] == 'complete' else 'idle'
             state.last_sync_at = now
             state.last_error = job.get('error')
-            if job['state'] == 'complete' and job.get('original_archive'):
+            if (job['state'] == 'complete' or job.get('local_archive_revision')) and job.get('original_archive'):
                 receipt = job['original_archive']
                 row = session.scalar(select(CourseFile).where(CourseFile.source_id == job['source_id']))
-                if row and version_of(row) == job['version'] and not self._existing(row, root):
+                if (row and row.is_active and not row.hidden and version_of(row) == job['version']
+                        and (not job.get('remote_identity') or cloud_identity(row) == job['remote_identity'])
+                        and not self._existing(row, root, check_disk=bool(job.get('local_archive_revision')))):
                     size = job['temporary_fingerprint']['size']
                     if receipt.get('cloud_path'):
                         row.cloud_path, row.cloud_size, row.cloud_backed_up_at = receipt['cloud_path'], size, now
@@ -382,22 +530,69 @@ class CurrentTermMarkdown:
             except Exception:
                 pass  # A downstream notification cannot undo a committed publication.
 
+    def _flush_discovered(self, batch):
+        """只合并无副作用的首次格式登记；不覆盖并行发布的任何检查点。"""
+        if not batch:
+            return
+        dialect = self.engine.dialect.name
+        if dialect == 'sqlite':
+            from sqlalchemy.dialects.sqlite import insert
+        elif dialect == 'postgresql':
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            raise ValueError('不支持批量登记的数据库。')
+        now = datetime.now(timezone.utc)
+        values = [dict(source=SOURCE, resource=j['key'], cursor=json.dumps(j, ensure_ascii=False),
+                       status='idle', last_sync_at=now) for j in batch]
+        statement = insert(SyncState).on_conflict_do_nothing(index_elements=['source', 'resource'])
+        with self.engine.begin() as connection:
+            connection.execute(statement, values)
+        batch.clear()
+
+    def _persist_scan(self, root, summary):
+        current = dict(summary, root=str(root))
+        with Session(self.engine) as session:
+            state = session.scalar(select(SyncState).where(SyncState.source == SOURCE, SyncState.resource == 'scan'))
+            if state is not None and state.status == 'success' and state.cursor:
+                try:
+                    previous = json.loads(state.cursor)
+                    # Only a changed semantic result is durable progress; the
+                    # latest liveness timestamp remains available in memory.
+                    previous.pop('scanned_at', None)
+                    if previous == {k:v for k,v in current.items() if k != 'scanned_at'}:
+                        return
+                except (AttributeError, KeyError, ValueError, TypeError):
+                    pass
+            if state is None:
+                state = SyncState(source=SOURCE, resource='scan')
+                session.add(state)
+            state.cursor = json.dumps(current, ensure_ascii=False)
+            state.status = 'success'
+            state.last_sync_at = datetime.now(timezone.utc)
+            session.commit()
+
     def _snapshot(self, root):
         with Session(self.engine) as session:
             ids = selected_ids(session, self._options()[0])
             skipped = getattr(self.settings(), 'canvas_skipped_course_ids', ())
             if skipped:
                 ids -= set(session.scalars(select(Course.id).where(Course.source_id.in_(skipped))))
-            rows = list(session.scalars(select(CourseFile).where(
-                CourseFile.is_active.is_(True), CourseFile.hidden.is_(False), CourseFile.course_id.in_(ids)).order_by(CourseFile.id)))
+            rows = list(session.scalars(select(CourseFile).options(load_only(
+                CourseFile.id, CourseFile.source_id, CourseFile.course_id, CourseFile.source_updated_at,
+                CourseFile.size, CourseFile.display_name, CourseFile.filename, CourseFile.local_path,
+                CourseFile.download_status, CourseFile.downloaded_size, CourseFile.download_sha256,
+                CourseFile.downloaded_source_updated_at, CourseFile.cloud_size, CourseFile.cloud_path,
+                CourseFile.cloud_backed_up_at, CourseFile.hidden, CourseFile.is_active,
+            )).where(CourseFile.is_active.is_(True), CourseFile.hidden.is_(False),
+                     CourseFile.course_id.in_(ids)).order_by(CourseFile.id)))
             for row in rows:
                 session.expunge(row)
             return rows, _jobs(session, root)
 
     @staticmethod
-    def _existing(file, root):
-        # 曾登记下载的一律保留，不自动把缺失/变更原件当成清理候选。
-        if file.download_status == 'downloaded':
+    def _existing(file, root, *, check_disk=False):
+        # 原策略保护历史下载标记；显式选择本地归档时可补拉磁盘上已缺失的原件。
+        if file.download_status == 'downloaded' and not check_disk:
             return True
         if file.local_path:
             path = Path(file.local_path)
@@ -449,6 +644,7 @@ class CurrentTermMarkdown:
         if not self._lock.acquire(blocking=False):
             return self.status()
         sync_acquired = False
+        summary = None
         try:
             if self.sync_lock is not None:
                 sync_acquired = self.sync_lock.acquire(blocking=False)
@@ -460,38 +656,146 @@ class CurrentTermMarkdown:
             self._active_options = self._options()
             safe_path(root)
             rows, jobs = self._snapshot(root)
+            credentials_changed = self._cloud_credentials_changed.is_set()
+            if credentials_changed:
+                self._cloud_credentials_changed.clear()
+            retained = []
+            for previous in jobs.values():
+                paths = list(previous.get('superseded_caches') or [])
+                if previous.get('state') == 'failed' and previous.get('cache'):
+                    paths.append(previous['cache'])
+                for relative in paths:
+                    try:
+                        retained.append(safe_path(root, relative))
+                    except (ValueError, TypeError):
+                        continue
+            self._retained_caches = tuple(retained)
             summary = dict(status='running', total=len(rows), existing=0, completed=0, pending=0, failed=0,
-                unsupported=0, issues=[], scanned_at=datetime.now(timezone.utc).isoformat())
+                unsupported=0, issues=[], material_states=[], material_states_total=len(rows),
+                scanned_at=datetime.now(timezone.utc).isoformat())
+            cloud_auth_blocked = False
+            discovered = []
+            observations = {}
             for file in rows:
                 if self._cancelled():
                     break
                 version = version_of(file)
                 key = hashlib.sha256((str(root) + '\0' + file.source_id + '\0' + version).encode()).hexdigest()
                 job = jobs.get(key)
-                local_foundation = self._local_foundation_candidate(file)
-                if self._existing(file, root) and not job and not local_foundation:
+                local_policy = self._active_options[1] == 'local'
+                missing_original = not self._existing(file, root, check_disk=local_policy)
+                local_transfer = local_policy and (missing_original or bool(job and job.get('local_archive_revision')))
+                local_foundation = self._local_foundation_candidate(file) and not missing_original
+                if job and job.get('state') == 'archived_only' and self._converter_wake(root, file, job):
+                    job.update(state='original_ready', conversion_revision=CONVERSION_REVISION)
+                    self._save(root, job)  # Consume the new revision before retrying conversion.
+                if not missing_original and not job and not local_foundation:
                     summary['existing'] += 1
+                    continue
+                if local_transfer and (not job or missing_original or job['state'] not in {'complete', 'archived_only'}):
+                    if not job:
+                        job = dict(schema=1, root=str(root), key=key, version=version,
+                                   source_id=file.source_id, name=file.display_name or file.filename or '文件',
+                                   originally_downloaded=False, state='pending', attempts=0)
+                    jobs[key] = job
+                    if job.get('local_archive_revision') != 1 and (missing_original or job.get('original_archive')):
+                        job.update(local_archive_revision=1, originally_downloaded=False, transfer_attempts=0)
+                    identity = cloud_identity(file)
+                    wait = job.get('transfer_error')
+                    identity_changed = (job.get('failed_source_identity') != identity
+                                        or ('failed_source_hash' in job and job['failed_source_hash'] != file.download_sha256))
+                    if ((wait == 'auth_required' and credentials_changed)
+                            or (wait in {'cloud_not_found', 'cloud_integrity'} and identity_changed)):
+                        job.update(transfer_attempts=0, retry_after=0)
+                        job.pop('transfer_error', None)
+                    if job.get('transfer_error') in {'auth_required', 'cloud_not_found', 'cloud_integrity', 'transfer_failed', 'too_large'}:
+                        summary['failed'] += 1
+                        self._count_transfer_failure(summary, job['transfer_error'], job.get('error'))
+                        continue
+                    if (job.get('state') == 'failed' and (job.get('transfer_attempts', 0) >= 3
+                            or (job.get('transfer_attempts') and job.get('retry_after', 0) > time.time()))):
+                        summary['failed'] += 1
+                        if job.get('transfer_error'):
+                            self._count_transfer_failure(summary, job['transfer_error'], job.get('error'))
+                        if job.get('retry_after'):
+                            summary['next_retry'] = min(summary.get('next_retry', float('inf')), job['retry_after'])
+                        continue
+                    try:
+                        self._status = dict(summary, current_file=job['name'])
+                        with pause_on_disk_pressure():
+                            self._archive_local_first(root, file, job, cloud_auth_blocked=cloud_auth_blocked)
+                    except StoragePaused as exc:
+                        summary.update(status='blocked')
+                        observations[key] = dict(md_status='blocked', failure_code='storage_paused')
+                        self._count_transfer_failure(summary, 'storage_paused', str(exc))
+                        if not exc.file_specific:
+                            break
+                        continue
+                    except InterruptedError:
+                        summary['pending'] += 1
+                        break
+                    except Exception as exc:
+                        code, message = transfer_failure(exc)
+                        cloud_auth_blocked = cloud_auth_blocked or code == 'auth_required'
+                        attempts = 3 if code == 'too_large' else job.get('transfer_attempts', 0) + 1
+                        job.update(state='failed', error=message, error_type=type(exc).__name__, transfer_error=code,
+                                   transfer_attempts=attempts, failed_source_identity=identity,
+                                   failed_source_hash=file.download_sha256)
+                        if code == 'network_error' and job['transfer_attempts'] < 3:
+                            job['retry_after'] = time.time() + 3600
+                            summary['next_retry'] = min(summary.get('next_retry', float('inf')), job['retry_after'])
+                        else:
+                            job.pop('retry_after', None)
+                        self._save(root, job)
+                        summary['failed'] += 1
+                        self._count_transfer_failure(summary, code, message)
+                        continue
+                if job and job['state'] == 'archived_only':
+                    try:
+                        verify_archived_original(root, file, job, self._inventory_fingerprints)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        observations[key] = dict(original_status='unverified', md_status='unverified', failure_code='verification_failed')
+                        summary['failed'] += 1
+                        continue
+                    summary['original_only'] = summary.get('original_only', 0) + 1
+                    summary['unsupported' if job.get('conversion_status') == 'unsupported' else 'failed'] += 1
                     continue
                 if job and job['state'] in {'complete', 'retained'}:
                     try:
-                        verify_md(root, job)
+                        verify_md(root, job, inventory_cache=self._inventory_fingerprints)
+                    except (ValueError, OSError, KeyError, TypeError):
+                        observations[key] = dict(md_status='unverified', failure_code='verification_failed')
+                    try:
                         if job.get('originally_downloaded') is True:
                             self._fresh_local_original(root, file, job)
-                        summary['completed'] += 1
-                    except Exception:
+                        elif job.get('original_archive', {}).get('local_path'):
+                            verify_archived_original(root, file, job, self._inventory_fingerprints)
+                    except (ValueError, OSError, KeyError, TypeError):
+                        observations.setdefault(key, {}).update(original_status='unverified', md_status='unverified',
+                                                                failure_code='verification_failed')
+                    if key in observations:
                         summary['failed'] += 1
-                        summary['issues'].append('已有 MD 校验失败，保留记录和原件，请检查。')
+                        summary['issues'].append('已有 MD 或其来源校验失败，保留记录和原件，请检查。')
+                    else:
+                        summary['completed'] += 1
                     continue
+                newly_discovered = job is None
                 if not job:
                     job = dict(schema=1, root=str(root), key=key, version=version,
                         source_id=file.source_id, name=file.display_name or file.filename or (
                             Path(file.local_path).name if local_foundation else '文件'),
                         originally_downloaded=local_foundation, state='pending', attempts=0)
+                jobs[key] = job
                 if not self._supported_source(file):
                     reason = '此格式暂不支持完整转 MD；原件及已下载缓存保留，不再自动下载。'
                     if job.get('state') != 'unsupported' or job.get('unsupported_reason') != reason:
                         job.update(state='unsupported', unsupported_reason=reason)
-                        self._save(root, job)
+                        if newly_discovered and self.engine.dialect.name in {'sqlite', 'postgresql'}:
+                            discovered.append(job)
+                            if len(discovered) >= 64:
+                                self._flush_discovered(discovered)
+                        else:
+                            self._save(root, job)
                     summary['unsupported'] += 1
                     if reason not in summary['issues']:
                         summary['issues'].append(reason)
@@ -513,7 +817,13 @@ class CurrentTermMarkdown:
                         job.update(originally_downloaded=True, local_resume_revision=1,
                                    original_fingerprint=actual, original_path=local_original(root, file).relative_to(root).as_posix())
                         self._save(root, job)
-                resume_text = resume_local or (not local_foundation and self._resume_text_conversion(root, file, job))
+                resume_text = (resume_local or self._converter_wake(root, file, job)
+                               or (not local_foundation and self._resume_text_conversion(root, file, job)))
+                if job.get('state') == 'failed' and not resume_text and job.get('failure_code') != 'network_error':
+                    # Unknown historic failures have no trustworthy dependency receipt.
+                    # The two verified legacy migrations above remain the only exceptions.
+                    summary['failed'] += 1
+                    continue
                 if job.get('state') == 'failed' and not resume_text and (
                         job.get('attempts', 0) >= 3 or time.time() < job.get('retry_after', 0)):
                     summary['failed'] += 1
@@ -522,48 +832,87 @@ class CurrentTermMarkdown:
                     continue
                 if resume_text:
                     # 先登记本次确定性续转，崩溃或失败也不能反复唤醒同一旧任务。
-                    job['conversion_revision'] = CONVERSION_REVISION
+                    job.update(conversion_revision=CONVERSION_REVISION, state='pending')
                     self._save(root, job)
                 if low_power():
                     summary.update(status='blocked', issues=['低电量模式下暂停批量拉取。'])
                     break
                 self._status = dict(summary, current_file=job['name'])
                 try:
-                    if job.get('originally_downloaded') is True:
-                        self._process_local(root, file, job)
-                    else:
-                        self._process(root, file, job)
+                    with pause_on_disk_pressure():
+                        if job.get('originally_downloaded') is True:
+                            self._process_local(root, file, job)
+                        else:
+                            self._process(root, file, job)
                     summary['completed'] += 1
                 except StoragePaused as exc:
-                    summary.update(status='blocked', issues=[str(exc)])
-                    break
+                    summary.update(status='blocked')
+                    observations[key] = dict(md_status='blocked', failure_code='storage_paused')
+                    self._count_transfer_failure(summary, 'storage_paused', str(exc))
+                    if not exc.file_specific:
+                        break
+                    continue
                 except InterruptedError:
                     summary['pending'] += 1
                     break
                 except Exception as exc:
                     # 不把下载 URL、正文、凭据或异常路径写进状态。
-                    job.update(state='failed', error='转换或校验未完成，原件与既有知识稿保留。',
-                        error_type=type(exc).__name__, retry_after=time.time()+3600)
+                    job.update(state='failed', attempts=job['attempts'] + 1,
+                        error='转换或校验未完成，原件与既有知识稿保留。', error_type=type(exc).__name__)
+                    if job.get('md_path') or job.get('temporary_fingerprint') or job.get('original_fingerprint'):
+                        job.setdefault('failure_code', 'verification_failed')
+                    elif isinstance(exc, ArchiveSizeExceeded):
+                        job['failure_code'] = 'too_large'
+                    elif isinstance(exc, (TimeoutError, ConnectionError, CloudNetworkError)):
+                        job['failure_code'] = 'network_error'
+                    else:
+                        job.setdefault('failure_code', 'transfer_failed')
+                    if job['failure_code'] == 'network_error' and job['attempts'] < 3:
+                        job['retry_after'] = time.time() + 3600
+                    else:
+                        job.pop('retry_after', None)
                     self._save(root, job)
+                    if job.get('cache'):
+                        try:
+                            self._retained_caches = (*self._retained_caches, safe_path(root, job['cache']))
+                        except (ValueError, TypeError):
+                            pass
                     summary['failed'] += 1
                     if job.get('md_path') and self._active_options[1] == 'cloud':
                         summary['issues'] = ['云盘转存或校验未完成，原件已保留。']
-                    if job['attempts'] < 3:
+                    if job['attempts'] < 3 and job.get('retry_after'):
                         summary['next_retry'] = min(summary.get('next_retry', float('inf')), job['retry_after'])
             if summary['status'] != 'blocked':
                 summary['status'] = 'idle' if not self._cancelled() else 'paused'
             summary['current_file'] = None
             summary['pending'] = max(summary['pending'], summary['total']-summary['existing']-summary['completed']
                 -summary['failed']-summary['unsupported'])
+            # Material views are computed from this scan's committed work and bounded
+            # independently of inventory size. Put actionable rows before ordinary ones.
+            issues, ordinary = [], []
+            for file in rows:
+                key = hashlib.sha256((str(root) + '\0' + file.source_id + '\0' + version_of(file)).encode()).hexdigest()
+                view = _material_state(root, key, file, jobs.get(key), observations.get(key))
+                group = issues if view['failure_code'] else ordinary
+                if len(group) < _MATERIAL_LIMIT:
+                    group.append(view)
+            summary.update(material_states=(issues + ordinary)[:_MATERIAL_LIMIT], material_states_total=len(rows))
+            self._flush_discovered(discovered)
+            self._persist_scan(root, summary)
             self._status = summary
-            with Session(self.engine) as session, session.begin():
-                state = session.scalar(select(SyncState).where(SyncState.source == SOURCE, SyncState.resource == 'scan'))
-                if state is None:
-                    state = SyncState(source=SOURCE, resource='scan')
-                    session.add(state)
-                state.cursor = json.dumps(dict(summary, root=str(root)), ensure_ascii=False)
-                state.status = 'success'
-                state.last_sync_at = datetime.now(timezone.utc)
+            return self.status()
+        except Exception as exc:
+            # Batch/scan checkpoints also write SQLite, outside the per-file guard.
+            # A full volume cannot safely persist another error record. Retain the
+            # last committed item receipts and expose the pause in memory instead.
+            if not is_disk_pressure(exc):
+                raise
+            blocked = dict(self._status if summary is None else summary,
+                           status='blocked', current_file=None)
+            blocked['pending'] = max(blocked['pending'], blocked['total'] - blocked['existing']
+                                     - blocked['completed'] - blocked['failed'] - blocked['unsupported'])
+            self._count_transfer_failure(blocked, 'storage_paused', '磁盘可用空间不足，队列已暂停；保留原件与已登记的进度。')
+            self._status = blocked
             return self.status()
         finally:
             self._active_root = self._active_options = None
@@ -571,12 +920,21 @@ class CurrentTermMarkdown:
                 self.sync_lock.release()
             self._lock.release()
 
-    def _fresh(self, root, file):
+    @staticmethod
+    def _count_transfer_failure(summary, code, message):
+        counts = summary.setdefault('transfer_failures', {})
+        counts[code] = counts.get(code, 0) + 1
+        if message and message not in summary['issues']:
+            summary['issues'].append(message)
+
+    def _fresh(self, root, file, *, check_disk=False, remote_identity=None):
         with Session(self.engine) as session:
             fresh = session.get(CourseFile, file.id)
             if fresh is None or not fresh.is_active or fresh.hidden or fresh.course_id not in selected_ids(session, self._options()[0]) or version_of(fresh) != version_of(file):
                 raise ValueError('来源版本或学期变化，临时原件保留。')
-            return self._existing(fresh, root)
+            if remote_identity is not None and cloud_identity(fresh) != remote_identity:
+                raise CloudIntegrityError('云盘登记在归档期间发生变化。')
+            return self._existing(fresh, root, check_disk=check_disk)
 
     def _fresh_local_original(self, root, file, job):
         with Session(self.engine) as session:
@@ -588,17 +946,49 @@ class CurrentTermMarkdown:
                 return verify_local_original(root, fresh, job)
             return local_original(root, fresh)
 
+    def _converter_wake(self, root, file, job):
+        """Spend a changed converter revision once, only against a verified local input."""
+        code = job.get('failure_code')
+        if (code not in {'content_unreadable', 'unsupported_format'} or job.get('md_path')
+                or job.get('conversion_revision') == CONVERSION_REVISION or not self._supported_source(file)):
+            return False
+        try:
+            if job.get('original_archive', {}).get('local_path'):
+                path = local_original(root, file)
+                if path != Path(job['original_archive']['local_path']):
+                    return False
+                expected = job['temporary_fingerprint']
+            elif job.get('originally_downloaded') is True:
+                path = local_original(root, file)
+                expected = job['original_fingerprint']
+            else:
+                path = self._owned_cache(root, job) / 'source.bin'
+                if path != safe_path(root, job['temporary_path']):
+                    return False
+                expected = job['temporary_fingerprint']
+            actual = file_fingerprint(path)
+            return all(actual[k] == expected[k] for k in ('sha256', 'size'))
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     def _convert(self, source, job, destination, *, temporary=False):
-        if self.converter is not None:
-            return self.converter(source, job['name'], destination, self._cancelled)
-        from .current_term_md_conversion import convert_local
-        compact = temporary and job.get('original_policy') == 'knowledge'
-        return convert_local(source, job['name'], destination, self._cancelled, text_only=compact)
+        try:
+            if self.converter is not None:
+                result = self.converter(source, job['name'], destination, self._cancelled)
+            else:
+                from .current_term_md_conversion import convert_local
+                compact = temporary and job.get('original_policy') == 'knowledge'
+                result = convert_local(source, job['name'], destination, self._cancelled, text_only=compact)
+        except Exception as exc:
+            if not isinstance(exc, InterruptedError) and not is_disk_pressure(exc):
+                job.update(failure_code=_conversion_failure(exc), conversion_revision=CONVERSION_REVISION)
+            raise
+        job.pop('failure_code', None)
+        sync_directory_chain(destination, self._active_root)
+        return result
 
     def _process_local(self, root, file, job):
         """已有原件只读转换；不下载、不上传、不进入临时原件清理路径。"""
-        job['attempts'] += 1
-        self._save(root, job)
         source = self._fresh_local_original(root, file, job)
         if not job.get('original_fingerprint'):
             job.update(original_path=source.relative_to(root).as_posix(),
@@ -621,13 +1011,13 @@ class CurrentTermMarkdown:
         self._fresh_local_original(root, file, job)
         if self._cancelled():
             raise InterruptedError()
-        job.update(state='complete', cleaned=False, error=None)
+        job.update(state='complete', cleaned=False, error=None, attempts=job['attempts'] + 1)
         self._save(root, job)
 
     def _process(self, root, file, job):
-        job['attempts'] += 1
-        self._save(root, job)
         if job.get('md_path'):
+            if job.get('md_source_sha256') and job['md_source_sha256'] != job.get('temporary_fingerprint', {}).get('sha256'):
+                raise ValueError('原件与旧知识稿来源不一致，保留两份证据。')
             verify_md(root, job, full=True)
             self._cleanup(root, file, job)
             return
@@ -643,10 +1033,11 @@ class CurrentTermMarkdown:
                     fingerprint = file_fingerprint(recovered)
                     if receipt.get('source_id') != file.source_id or any(receipt.get(k) != fingerprint[k] for k in ('size', 'sha256')):
                         raise ValueError('已下载临时原件与收据不一致，停止。')
+                    sync_directory_chain(recovered.parent, root)
                     job.update(temporary_path=recovered.relative_to(root).as_posix(), temporary_fingerprint=fingerprint, state='downloaded')
                     self._save(root, job)
         if not job.get('temporary_path'):
-            with download_window(root, self.recording_root):
+            with download_window(root, self.recording_root, retained=self._retained_caches):
                 self._download(root, file, job)
         source = safe_path(root, job['temporary_path'])
         if file_fingerprint(source) != job['temporary_fingerprint']:
@@ -664,19 +1055,145 @@ class CurrentTermMarkdown:
         self._save(root, job)  # 正文、资源与来源版本确认后持久化，再执行清理。
         self._cleanup(root, file, job)
 
+    @staticmethod
+    def _owned_cache(root, job):
+        expected = f'{OUTPUT}/.cache/{job["key"]}/{job["token"]}'
+        if job['cache'] != expected or job.get('originally_downloaded') is not False:
+            raise ValueError('临时原件所有权不匹配。')
+        cache = safe_path(root, expected)
+        if json.loads(safe_path(cache, 'owner.json').read_text()) != dict(key=job['key'], token=job['token']):
+            raise ValueError('临时原件所有权不匹配。')
+        return cache
+
+    def _archive_local_first(self, root, file, job, *, cloud_auth_blocked=False):
+        """本地策略先提交原件收据；转换失败不影响原件可用性。"""
+        if self._cancelled():
+            raise InterruptedError()
+        already_local = self._fresh(root, file, check_disk=True)
+        receipt = job.get('original_archive') or {}
+        prior_source_hash = (job.get('md_source_sha256') or job.get('temporary_fingerprint', {}).get('sha256')) if job.get('md_path') else None
+        destination = Path(receipt['local_path']) if receipt.get('local_path') else None
+        if destination is not None:
+            destination = safe_path(root, destination.relative_to(root).as_posix())
+        if destination is None or not destination.is_file():
+            if already_local:
+                # 手工下载赢得竞态：绝不替换该记录，也不清理已有缓存。
+                raise ValueError('已有其他本地原件，保留全部文件。')
+            if job.get('cache') and job.get('remote_identity') and job['remote_identity'] != cloud_identity(file):
+                # 登记换了对象：保留旧缓存并记录其目录，不拿旧收据冒充新对象。
+                stale = self._owned_cache(root, job)
+                if (stale / 'source.bin').is_file():
+                    job['superseded_caches'] = [*job.get('superseded_caches', [])[-7:], job['cache']]
+                    self._retained_caches = (*self._retained_caches, stale)
+                for field in ('cache', 'token', 'temporary_path', 'remote_identity'):
+                    job.pop(field, None)
+            if job.get('cache'):
+                cache = self._owned_cache(root, job)
+                source = safe_path(cache, 'source.bin')
+                if not source.is_file():
+                    job.pop('temporary_path', None)
+                elif not job.get('temporary_path'):
+                    fingerprint = file_fingerprint(source)
+                    recovery = json.loads(safe_path(cache, 'download.json').read_text())
+                    if recovery.get('source_id') != file.source_id or any(
+                            recovery.get(k) != fingerprint[k] for k in ('size', 'sha256')):
+                        raise ValueError('已下载临时原件与收据不一致。')
+                    sync_directory_chain(cache, root)
+                    job.update(temporary_path=source.relative_to(root).as_posix(), temporary_fingerprint=fingerprint)
+            if not job.get('temporary_path'):
+                if cloud_auth_blocked and cloud_source(file):
+                    raise CloudAuthError('交大云盘需要重新授权。')
+                if prior_source_hash:
+                    # 新下载会更新临时指纹；单独保留旧稿来源，避免重启后混用。
+                    job.setdefault('md_source_sha256', prior_source_hash)
+                with download_window(root, self.recording_root, retained=self._retained_caches):
+                    self._download(root, file, job)
+            cache = self._owned_cache(root, job)
+            source = safe_path(cache, 'source.bin')
+            expected = job['temporary_fingerprint']
+            if source.relative_to(root).as_posix() != job['temporary_path'] or file_fingerprint(source) != expected:
+                raise ValueError('临时原件指纹变化。')
+            if prior_source_hash and prior_source_hash != expected['sha256']:
+                raise ValueError('重新下载的原件与旧知识稿来源不一致，保留两份证据。')
+            if self._cancelled() or self._fresh(root, file, check_disk=True, remote_identity=job.get('remote_identity')):
+                raise InterruptedError()
+            if job.get('remote_identity') and file.download_sha256 and file.download_sha256.lower() != expected['sha256']:
+                raise CloudIntegrityError('云盘原件与当前登记哈希不一致。')
+            receipt = place_original(source, root, job['name'], expected['sha256'], 'local', None)
+            destination = Path(receipt['local_path'])
+        expected = job['temporary_fingerprint']
+        actual = file_fingerprint(destination)
+        if any(actual[k] != expected[k] for k in ('sha256', 'size')):
+            raise ValueError('本地归档原件已修改，不覆盖。')
+        self._fresh(root, file, check_disk=True)
+        if self._cancelled():
+            raise InterruptedError()
+        job.update(state='original_ready', original_archive=receipt, original_policy='local', error=None)
+        job.pop('retry_after', None)
+        self._save(root, job)
+        if job.get('temporary_path'):
+            source = safe_path(self._owned_cache(root, job), 'source.bin')
+            if source.exists() and not self._cancelled() and source.stat().st_nlink == 1 and (
+                    source.relative_to(root).as_posix() == job['temporary_path'] and file_fingerprint(source) == expected):
+                source.unlink()  # 原件已独立保存、验证并登记；不依赖转换成功。
+            job['cleaned'] = not source.exists()
+        if self._cancelled():
+            raise InterruptedError()
+        if not self._supported_source(file):
+            job.update(state='archived_only', conversion_status='unsupported',
+                       failure_code='unsupported_format', conversion_revision=CONVERSION_REVISION)
+        else:
+            try:
+                if not job.get('md_path'):
+                    output = f'{OUTPUT}/Documents/{job["key"]}/{uuid.uuid4().hex}'
+                    converted = self._convert(destination, job, safe_path(root, output))
+                    candidate = dict(job, md_path=output+'/'+converted['md'], md_fingerprint=converted['md_fingerprint'],
+                                     assets={output+'/'+p: fp for p, fp in converted['assets'].items()}, units=converted['units'])
+                    verify_md(root, candidate, full=True)
+                    job.update(candidate)
+                else:
+                    verify_md(root, job, full=True)
+                self._fresh(root, file, check_disk=True)
+                if self._cancelled():
+                    raise InterruptedError()
+                job.update(state='complete', conversion_status='complete')
+            except InterruptedError:
+                raise
+            except Exception as exc:
+                if is_disk_pressure(exc):
+                    raise
+                job.update(state='archived_only', conversion_status='failed', error_type=type(exc).__name__,
+                           error='原件已归档，但未生成可校验的 Markdown。')
+        self._save(root, job)
+
     def _download(self, root, file, job):
         if self._cancelled():
             raise InterruptedError()
-        if 0 < (file.size or 0) <= MAX_FILE_BYTES and file.size + 4096 > remaining(MAX_FILE_BYTES + 4096):
-            raise StoragePaused("临时空间不足，等待释放。")
+        use_cloud = self._active_options[1] == 'local' and cloud_source(file)
+        expected_size = file.cloud_size if use_cloud else file.size
+        if expected_size is not None and expected_size > MAX_FILE_BYTES:
+            raise ArchiveSizeExceeded('文件超过 500 MiB 安全上限。')
+        if expected_size is not None and expected_size + 4096 > remaining(MAX_FILE_BYTES + 4096):
+            raise StoragePaused('临时空间不足，等待释放。', file_specific=True)
         token = uuid.uuid4().hex
         relative = f'{OUTPUT}/.cache/{job["key"]}/{token}'
         directory = safe_path(root, relative)
         directory.mkdir(parents=True, exist_ok=False, mode=0o700)
-        (directory / 'owner.json').write_text(json.dumps(dict(key=job['key'], token=token)))
-        job.update(state='downloading', cache=relative, token=token, original_policy=self._active_options[1])
+        with (directory / 'owner.json').open('x', encoding='utf-8') as owner:
+            json.dump(dict(key=job['key'], token=token), owner)
+            owner.flush()
+            os.fsync(owner.fileno())
+        sync_directory_chain(directory, root)
+        job.update(state='downloading', cache=relative, token=token, original_policy=self._active_options[1],
+                   remote_identity=cloud_identity(file) if use_cloud else None)
         self._save(root, job)
-        path, size, digest = self.downloader(file.source_id, directory, file.size, self._cancelled)
+        if use_cloud:
+            if self.cloud_downloader is None:
+                raise CloudAuthError('交大云盘读取尚不可用。')
+            path, size, digest = self.cloud_downloader(file, directory, self._cancelled)
+            self._fresh(root, file, check_disk=True, remote_identity=job['remote_identity'])
+        else:
+            path, size, digest = self.downloader(file.source_id, directory, file.size, self._cancelled)
         path = Path(path)
         if path.parent != directory or path.name != 'source.bin' or path.is_symlink():
             raise ValueError('临时下载路径不属于当前任务。')
@@ -734,5 +1251,5 @@ class CurrentTermMarkdown:
             path.unlink()
         if policy != 'knowledge' and not job.get('original_archive'):
             raise ValueError('缺少原件归档收据。')
-        job.update(state='complete', cleaned=True, error=None)
+        job.update(state='complete', cleaned=True, error=None, attempts=job['attempts'] + 1)
         self._save(root, job)

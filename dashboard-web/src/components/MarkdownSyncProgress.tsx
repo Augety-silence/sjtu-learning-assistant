@@ -23,6 +23,109 @@ const reasons: Record<string, string> = {
   user_modified: "已保留人工修改",
 };
 
+const originalLabels = {
+  local: "本地已保留",
+  cached: "临时缓存",
+  cloud: "云端已登记",
+  available: "来源可用",
+  unverified: "尚未核实",
+};
+const markdownLabels = {
+  ready: "可阅读",
+  pending: "待转换",
+  blocked: "等待依赖",
+  failed: "转换失败",
+  unsupported: "格式不支持",
+  unverified: "尚未核实",
+};
+const failureLabels: Record<string, string> = {
+  unsupported_format: "格式不支持",
+  content_unreadable: "内容不可读取",
+  too_large: "超过大小限制",
+  auth_required: "云盘授权不可用",
+  cloud_not_found: "云端原件未找到",
+  cloud_integrity: "云端原件校验不一致",
+  network_error: "网络异常",
+  storage_paused: "存储空间不足",
+  verification_failed: "校验未通过",
+  transfer_failed: "原件传输失败",
+  conversion_failed: "转换失败",
+};
+const dependencyLabels: Record<string, string> = {
+  source_version: "原件版本更新",
+  converter_revision: "转换器更新",
+  cloud_credentials: "云盘授权更新",
+  remote_identity: "云端原件记录更新",
+  retry_deadline: "到达重试时间",
+  space_available: "释放存储空间",
+  manual_review: "人工检查",
+};
+function materialLabel(
+  labels: Record<string, string>,
+  key: string,
+  fallback: string,
+) {
+  return Object.prototype.hasOwnProperty.call(labels, key)
+    ? labels[key]
+    : fallback;
+}
+
+function MaterialStates({
+  job,
+}: {
+  job: NonNullable<MarkdownSyncProgressState["current_term_md"]>;
+}) {
+  if (!Array.isArray(job.material_states)) return null;
+  const items = job.material_states.slice(0, 50);
+  return (
+    <details>
+      <summary>
+        逐项查看原件与 MD 状态（{items.length} /{" "}
+        {job.material_states_total ?? "未知"}）
+      </summary>
+      {items.length === 0 ? (
+        <p>本次没有资料明细。</p>
+      ) : (
+        <ul aria-label="资料双状态明细">
+          {items.map((item) => (
+            <li key={item.id}>
+              <strong>{item.name}</strong>
+              <p>
+                原件：
+                {materialLabel(
+                  originalLabels,
+                  item.original_status,
+                  "尚未核实",
+                )}
+                ；MD：
+                {materialLabel(markdownLabels, item.md_status, "尚未核实")}。
+              </p>
+              {item.failure_code && (
+                <p>
+                  原因：
+                  {materialLabel(failureLabels, item.failure_code, "类型未知")}
+                  。
+                </p>
+              )}
+              {item.wake_on?.length > 0 && (
+                <p>
+                  等待条件：
+                  {item.wake_on
+                    .map((code) =>
+                      materialLabel(dependencyLabels, code, "未识别的依赖"),
+                    )
+                    .join(" / ")}
+                  。
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
 function ProgressRow({
   name,
   group,
@@ -337,18 +440,22 @@ export function MarkdownSyncProgress({
                     {data.current_term_md.original_policy === "cloud"
                       ? "知识稿和云盘原件均校验通过后清理临时副本。"
                       : data.current_term_md.original_policy === "local"
-                        ? "知识稿和原件均保留在本地。"
+                        ? `先保留本地原件，再转换知识稿。仅归档原件：${data.current_term_md.original_only ?? 0}。`
                         : "临时下载转为可读 MD 并校验后清理原件，原有下载保留。"}
                   </p>
+                  <MaterialStates job={data.current_term_md} />
                   {data.current_term_md.current_file && (
                     <p>正在处理：{data.current_term_md.current_file}</p>
                   )}
-                  {data.current_term_md.status === "blocked" && (
-                    <p role="status">
-                      {data.current_term_md.issues?.[0] ??
-                        "后台补齐暂不可用，等待下次扫描"}
-                    </p>
-                  )}
+                  {data.current_term_md.issues?.length ? (
+                    <ul aria-label="资料同步提示">
+                      {data.current_term_md.issues.map((issue, index) => (
+                        <li key={`${index}-${issue}`}>{issue}</li>
+                      ))}
+                    </ul>
+                  ) : data.current_term_md.status === "blocked" ? (
+                    <p role="status">后台补齐暂不可用，等待下次扫描</p>
+                  ) : null}
                 </section>
               )}
               <ProgressRow name="字幕" group={data.transcripts} />

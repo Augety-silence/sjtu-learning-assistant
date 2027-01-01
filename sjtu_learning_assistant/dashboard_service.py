@@ -66,6 +66,10 @@ from sjtu_learning_assistant.ai_classifier import (
     OpenAIClassificationClient,
 )
 from sjtu_learning_assistant.ai_stream_buffer import AIStreamEventBuffer
+from sjtu_learning_assistant.chat_output_checkpoint import (
+    cancel_interrupted_checkpoint, claim_output_checkpoint, discard_in_session,
+    lock_chat_session, output_resume_cursor, resumable_output_task, valid_resume_revision,
+)
 from sjtu_learning_assistant.chat_steering import ChatSteeringControl, active_chat_task, create_chat_task
 from sjtu_learning_assistant.ai_keychain import (
     AIKeychainError,
@@ -3653,9 +3657,21 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                     turn_times.setdefault(message.trace_id, []).append(message.created_at)
             from .chat_task_state import active_session_task
             from .campus_operation_receipts import read_receipts
+            active = active_session_task(session, session_id)
+            if active is not None:
+                cursor = output_resume_cursor(session, active['id'])
+                if cursor is not None:
+                    active['after_sequence'] = cursor
+            resumable, revision, mode, usage = resumable_output_task(self.ai_tasks, session, session_id) or (None,) * 4
+            if active is not None and resumable == active['id']:
+                active = None  # A proven dead owner is not an active executor.
             return {
                 "id": row.id,
-                "active_task": active_session_task(session, session_id),
+                "active_task": active,
+                "resumable_output_task_id": resumable,
+                "resumable_output_revision": revision,
+                "resumable_output_mode": mode,
+                "resumable_output_usage": usage,
                 "title": row.title,
                 "model": row.model,
                 "thinking_depth": row.thinking_depth,
@@ -3688,10 +3704,10 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
 
     def ai_chat_delete(self, session_id: str) -> dict[str, bool]:
         with Session(self.engine) as session, session.begin():
-            row = session.get(AIChatSession, session_id)
-            if row is None:
+            if not lock_chat_session(session, session_id):
                 return {"deleted": False}
-            session.delete(row)
+            discard_in_session(session, session_id=session_id)
+            session.delete(session.get(AIChatSession, session_id))
         return {"deleted": True}
 
     def _learning_context(self) -> str:
@@ -3890,6 +3906,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
     ) -> dict[str, Any]:
         if type(content) is not str or not content.strip() or len(content) > 4000:
             raise DashboardError("消息不能为空或超过 4000 字。")
+        restoring_output = steering_control is not None and steering_control.output_resume is not None
         if task_id is None:
             with Session(self.engine) as session:
                 if active_chat_task(session, session_id):
@@ -4077,7 +4094,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             prompt.insert(0,{'role':'system','content':details})
             references=tuple(dict.fromkeys(i for s in selected_skills for i in s.get('reference_attachment_ids',[])))
             preset=replace(preset,reference_attachment_ids=tuple(dict.fromkeys((*preset.reference_attachment_ids,*references))))
-        external=self._external_mcp() if preset.id=='general' else None
+        external = self._external_mcp() if preset.id == 'general' and not restoring_output else None
         if external is not None:
             from .external_mcp import MCPClientError
             try:external_names=tuple(d['function']['name'] for d in external.definitions())
@@ -4112,7 +4129,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             )
         workspace = (
             self._ai_workspace()
-            if {"list_workspace_files", "read_workspace_file", "propose_file_change", "inspect_office_document", "propose_office_document"} & set(preset.allowed_tools)
+            if not restoring_output and {"list_workspace_files", "read_workspace_file", "propose_file_change", "inspect_office_document", "propose_office_document"} & set(preset.allowed_tools)
             else None
         )
         if workspace is not None:
@@ -4136,7 +4153,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
         from .agent_runtime.campus_intent import campus_intent
         from .agent_runtime.facilities_intent import facilities_workflow_requested
         workflow_text = AgentLoop._followup_question(prompt, text)
-        if task_id is not None and preset.id == 'general' and (campus_intent(workflow_text) or facilities_workflow_requested(workflow_text)):
+        if not restoring_output and task_id is not None and preset.id == 'general' and (campus_intent(workflow_text) or facilities_workflow_requested(workflow_text)):
             self.ai_tasks.allow_campus_workflow(task_id)
         scoped_attachment_ids = session_attachment_scope(
             self.engine, session_id, selected_attachment_ids,
@@ -4176,8 +4193,25 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             from .sensitive_config import MaskedAIClient
             vault = self._config_vault()
             client = MaskedAIClient(client,vault,session_id)
-            options = CHAT_DEPTH_OPTIONS[selected_depth]
-            registry = ReadOnlyToolRegistry(
+            options = dict(CHAT_DEPTH_OPTIONS[selected_depth])
+            if selected_model == "deepseek-reasoner":
+                # 推理模型的思考 token 计入 max_tokens；标准/快速档的 2048/4096
+                # 可能被思考耗尽而没有正文，因此统一保证至少 8192。
+                options["max_tokens"] = max(int(options["max_tokens"]), 8192)
+            if (steering_control is not None and not restoring_output and preset.id == 'general'
+                    and not selected_skills and not selected_attachment_ids and not inherited_ids
+                    and not reference_ids and not image_parts and self.engine.dialect.name == 'sqlite'):
+                owner = self.ai_tasks.execution_owner(task_id)
+                if owner is not None:
+                    steering_control.configure_output_checkpoint(execution_id=owner['execution_id'],
+                        model=selected_model, depth=selected_depth, vault=vault)
+            if restoring_output:
+                from types import SimpleNamespace
+                # No registry constructor or dispatch capability on the recovery path.
+                preset = replace(preset, allowed_tools=())
+                registry = SimpleNamespace(names=frozenset())
+            else:
+                registry = ReadOnlyToolRegistry(
                     self.engine,
                     user_memory=self._user_memory(),
                     now_provider=self.now,
@@ -4201,7 +4235,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                     official_queries=self._official_campus_query if preset.id=="general" else None,
                     sanitizer=lambda value: vault.safe(session_id,value),
                 )
-            if steering_control is not None:
+            if steering_control is not None and not restoring_output:
                 steering_control.attach_registry(registry)
             agent_result = AgentLoop(client, registry, preset,
                 reply_language_provider=lambda: self._effective_settings().ai_reply_language).run(
@@ -4246,9 +4280,16 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
         for save_attempt in range(2):
             try:
                 with Session(self.engine) as session, session.begin():
-                    chat = session.get(AIChatSession, session_id)
-                    if chat is None:
+                    if not lock_chat_session(session, session_id):
                         raise NotFoundError("对话不存在或已被删除。")
+                    chat = session.get(AIChatSession, session_id)
+                    if task_id is None and active_chat_task(session, session_id):
+                        raise DashboardError('这段对话已有任务在运行，本次结果未写入；请等待当前任务结束。')
+                    if task_id is not None:
+                        task = self.ai_tasks.lock_task_row(session, task_id)
+                        if task is None or task.cancel_requested or task.status != 'running':
+                            raise AITaskCancelled('AI 任务已取消或结束。')
+                        discard_in_session(session, task_id=task_id)
                     next_sequence = int(
                         session.scalar(
                             select(func.max(AIChatMessage.sequence)).where(
@@ -4344,6 +4385,9 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
         attachment_ids: object | None = None,
         page_context: object | None = None,
         skill_ids: object | None = None,
+        *,
+        resume_task_id: str | None = None,
+        resume_revision: str | None = None,
     ) -> dict[str, Any]:
         if type(session_id) is not str or not session_id or len(session_id) > 36:
             raise DashboardError("对话标识无效。")
@@ -4351,6 +4395,28 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             raise DashboardError("消息不能为空或超过 4000 字。")
         if getattr(self, "_updating", False):
             raise DashboardError("正在准备应用更新，请等待重启后发送。")
+        if resume_task_id is not None or resume_revision is not None:
+            if (type(resume_task_id) is not str or not resume_task_id or len(resume_task_id) > 36
+                    or not valid_resume_revision(resume_revision)
+                    or content != '继续' or model != 'auto' or depth != 'standard' or preset_id is not None
+                    or attachment_ids not in (None, []) or page_context is not None or skill_ids not in (None, [])):
+                raise DashboardError('继续请求缺少有效的任务和进度版本，或附带了新选项；没有重开任务。',
+                                     category='resume_unavailable', retryable=False)
+            try:
+                resume = claim_output_checkpoint(self.ai_tasks, session_id, resume_task_id, resume_revision)
+            except AITaskCancelled as exc:
+                raise DashboardError(str(exc), category='resume_cancelled', retryable=False) from None
+            except AITaskError as exc:
+                raise DashboardError(str(exc), category='resume_unavailable', retryable=False) from None
+            control = ChatSteeringControl(self.ai_tasks, resume.task_id, session_id, resume.user_message_id,
+                                          output_resume=resume.output)
+            control.configure_output_checkpoint(execution_id=resume.execution_id, model=resume.model,
+                                                depth=resume.depth, vault=self._config_vault())
+            snapshot = self.ai_tasks.get(resume.task_id, after_sequence=resume.after_sequence)
+            snapshot['after_sequence'] = resume.after_sequence
+            return self._launch_ai_chat_task(snapshot, control, content=resume.user_text, model=resume.model,
+                                             depth=resume.depth, preset_id='general', attachment_ids=None,
+                                             context=resume.context, skill_ids=None)
         self.ai_tasks.recover_interrupted()
         context = normalize_page_context(page_context)
         from .skill_packages import SkillPackageError
@@ -4394,12 +4460,19 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             self.ai_tasks.fail(task_id, "AI 执行连接创建失败，原始输入已保存。", category="internal")
             raise DashboardError("AI 执行连接创建失败，原始输入已保存。") from None
         control = ChatSteeringControl(self.ai_tasks, task_id, session_id, original_id)
+        return self._launch_ai_chat_task(snapshot, control, content=text, model=model, depth=depth,
+                                         preset_id=preset_id, attachment_ids=attachment_ids,
+                                         context=context, skill_ids=skill_ids)
+
+    def _launch_ai_chat_task(self, snapshot, control, *, content, model, depth, preset_id,
+                             attachment_ids, context, skill_ids):
+        task_id, session_id, original_id = control.task_id, control.session_id, control.initial_message_id
         thread = threading.Thread(
             target=self._run_ai_chat_task,
             kwargs={
                 "task_id": task_id,
                 "session_id": session_id,
-                "content": text,
+                "content": content,
                 "model": model,
                 "depth": depth,
                 "preset_id": preset_id,
@@ -4489,6 +4562,11 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             )
         finally:
             if steering_control is not None:
+                try:
+                    steering_control.clear_output_checkpoint()
+                except Exception:
+                    # Terminal status still rejects recovery if optional cleanup fails.
+                    pass
                 steering_control.close()
             release = getattr(self.ai_tasks, "release_execution", None)
             if callable(release):
@@ -4560,6 +4638,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                             raise DashboardError('当前任务已结束，补充未发送；请重新发送或新开对话。')
                         if len(events) >= 12:
                             raise DashboardError('本轮补充次数已达上限，未重置预算；请新开对话。')
+                        discard_in_session(session, task_id=task_id)
                         sequence = int(session.scalar(select(func.max(AIChatMessage.sequence)).where(AIChatMessage.session_id == session_id)) or 0) + 1
                         row = AIChatMessage(session_id=session_id, sequence=sequence, role='user', content=text,
                                             model=task.model, created_at=self.now())
@@ -4606,6 +4685,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
 
     def ai_task_cancel(self, task_id: str) -> dict[str, Any]:
         try:
+            cancel_interrupted_checkpoint(self.ai_tasks, task_id)
             result = self.ai_tasks.cancel(task_id)
             with self._ai_task_lock:
                 control = self._chat_steering_controls.get(task_id)
@@ -5061,6 +5141,32 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
         return [dict(id=key, name=label) for key, label in sorted(terms, key=lambda t: t[1], reverse=True)
                 if key != 'unknown']
 
+    def _download_cloud_course_original(self, record, directory, cancelled):
+        from .cloud_storage import CloudIntegrityError
+        from .current_term_markdown import MAX_FILE_BYTES, cloud_identity, cloud_source, version_of
+        from .streaming_storage import receive_cloud_original
+
+        with Session(self.engine) as session:
+            fresh = session.get(CourseFile, record.id)
+            if (fresh is None or not fresh.is_active or fresh.hidden or not cloud_source(fresh)
+                    or version_of(fresh) != version_of(record) or cloud_identity(fresh) != cloud_identity(record)):
+                raise CloudIntegrityError('云盘来源登记已经变化。')
+            try:
+                remote_path = self._cloud_segments(fresh.cloud_path)
+            except (DashboardError, NotFoundError):
+                raise CloudIntegrityError('登记的云盘路径无效。') from None
+            # 有更新的 Canvas 版本时，不把旧备份冒充为当前原件。
+            if (fresh.downloaded_source_updated_at and fresh.source_updated_at
+                    and fresh.downloaded_source_updated_at != fresh.source_updated_at):
+                raise CloudIntegrityError('云盘备份与当前 Canvas 文件版本不一致。')
+            size, expected_sha256 = fresh.cloud_size, fresh.download_sha256
+        if cancelled():
+            raise InterruptedError()
+        with self._cloud_provider() as provider:
+            return receive_cloud_original(provider, remote_path, directory, source_id=record.source_id,
+                                          expected_size=size, expected_sha256=expected_sha256,
+                                          max_bytes=MAX_FILE_BYTES, cancelled=cancelled)
+
     def start_current_term_markdown(self) -> None:
         from .current_term_markdown import CurrentTermMarkdown
         if getattr(self, "_current_term_md_instance", None) is None:
@@ -5078,7 +5184,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             self._current_term_md_instance = CurrentTermMarkdown(
                 self.engine, self._effective_settings, download, sync_lock=self._sync_lock,
                 recording_root=self.local_projects_path.parent / "recording-asr" / "v1",
-                cloud=self.cloud_archive, on_ready=ready)
+                cloud=self.cloud_archive, cloud_downloader=self._download_cloud_course_original, on_ready=ready)
         self._current_term_md_instance.start()
 
     def _local_foundation_ready(self, root: Path, relative: str) -> bool:
@@ -5411,6 +5517,11 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                 # Windows keeps files opened by external apps locked; never abort shutdown.
                 pass
 
+    def notify_cloud_credentials_saved(self) -> None:
+        worker = getattr(self, '_current_term_md_instance', None)
+        if worker is not None:
+            worker.notify(cloud_credentials_changed=True)
+
     def save_credential(
         self, kind: object, value: object, account: object = ""
     ) -> dict[str, Any]:
@@ -5428,6 +5539,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                 save_mail_password(account, value)
             elif kind == "cloud":
                 save_user_token(value)
+                self.notify_cloud_credentials_saved()
             elif kind == "ai":
                 with self._client_lock:
                     self.ai_key_saver(value)

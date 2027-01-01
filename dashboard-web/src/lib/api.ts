@@ -907,17 +907,30 @@ function emitAIStreamEvents(
   }
 }
 
+function chatSnapshotAfter(
+  snapshot: import("@/lib/types").AITaskSnapshot,
+  afterSequence?: number,
+) {
+  if (afterSequence === undefined) return snapshot;
+  return {
+    ...snapshot,
+    next_sequence: Math.max(afterSequence, snapshot.next_sequence),
+    events: snapshot.events.filter((event) => event.sequence > afterSequence),
+  };
+}
+
 async function pollAiChatTask(
   sessionId: string,
   initialSnapshot: import("@/lib/types").AITaskSnapshot,
   options: {
     signal?: AbortSignal;
     pollSignal?: AbortSignal;
+    afterSequence?: number;
   },
 ): Promise<import("@/lib/types").AIChatSendResult> {
   // 已转交的轮询不能再向全局重放事件：新页面实例监听同一事件，会把重复 delta 追加到流式消息。
   if (options.pollSignal?.aborted) throw aiTaskDetachedError();
-  let snapshot = initialSnapshot;
+  let snapshot = chatSnapshotAfter(initialSnapshot, options.afterSequence);
   const taskId = snapshot.task.id;
   let sequence = snapshot.next_sequence;
   emitAIStream({
@@ -1068,7 +1081,8 @@ async function pollAiChatTask(
       throw error;
     }
     if (options.pollSignal?.aborted) throw aiTaskDetachedError();
-    sequence = snapshot.next_sequence;
+    snapshot = chatSnapshotAfter(snapshot, options.afterSequence);
+    sequence = Math.max(sequence, snapshot.next_sequence);
     observeWait();
     if (snapshot.events.length > 0 || snapshot.task.status !== lastStatus) {
       deadline = Math.min(Date.now() + idleTimeoutMs, hardDeadline);
@@ -1135,10 +1149,57 @@ export async function sendAiChatMessage(
   return pollAiChatTask(sessionId, snapshot, options);
 }
 
+// Explicit output continuation. Reattaching the read-only poll below never calls this.
+export async function continueAiChatOutput(
+  sessionId: string,
+  taskId: string,
+  revision: string,
+  options: {
+    signal?: AbortSignal;
+    pollSignal?: AbortSignal;
+    onTaskStart?: (afterSequence: number) => void;
+  } = {},
+) {
+  if (options.pollSignal?.aborted) throw aiTaskDetachedError();
+  if (options.signal?.aborted) throw aiTaskCancelledError();
+  if (
+    typeof revision !== "string" ||
+    revision.length !== 64 ||
+    /[^a-f0-9]/.test(revision)
+  ) {
+    throw new BridgeInvocationError("ai_chat_stream_start", {
+      code: "resume_unavailable",
+      message: "续写凭据已失效。",
+    });
+  }
+  const snapshot = await invoke<
+    import("@/lib/types").AITaskSnapshot & { after_sequence: number }
+  >("ai_chat_stream_start", {
+    session_id: sessionId,
+    content: "继续",
+    resume_task_id: taskId,
+    resume_revision: revision,
+  });
+  const afterSequence = snapshot?.after_sequence;
+  if (
+    snapshot?.task?.id !== taskId ||
+    !Number.isSafeInteger(afterSequence) ||
+    afterSequence < 0
+  ) {
+    throw new Error("续写状态无法确认。请重新打开对话查看任务状态。");
+  }
+  options.onTaskStart?.(afterSequence);
+  return pollAiChatTask(sessionId, snapshot, { ...options, afterSequence });
+}
+
 export async function resumeAiChatMessageTask(
   sessionId: string,
   taskId: string,
-  options: { signal?: AbortSignal; pollSignal?: AbortSignal } = {},
+  options: {
+    signal?: AbortSignal;
+    pollSignal?: AbortSignal;
+    afterSequence?: number;
+  } = {},
 ) {
   const cancel = async () => {
     try {
@@ -1165,7 +1226,7 @@ export async function resumeAiChatMessageTask(
     try {
       snapshot = await boundedAiTaskRequest(
         "ai_task_status",
-        { task_id: taskId, after_sequence: 0 },
+        { task_id: taskId, after_sequence: options.afterSequence ?? 0 },
         options,
       );
       break;

@@ -47,6 +47,13 @@ class DiagnosticsTests(unittest.TestCase):
         manifest.parent.mkdir(parents=True)
         manifest.write_text('bad-json', encoding='utf-8')
         self.assertEqual('manifest_corrupt', diagnose_source(self.source, self.path, self.target, dict()).get('code'))
+    def test_empty_orphan_checkpoint_directory_is_not_manifest_corruption(self):
+        sid = digest('课件.pdf'.encode()).__getitem__(slice(16))
+        for index in range(25):
+            (self.target / '90_Inbox' / 'Documents' / sid / f'empty-{index}').mkdir(parents=True)
+        result = diagnose_source(self.source, self.path, self.target, dict())
+        self.assertNotEqual('manifest_corrupt', result.get('code'))
+
     def test_async_seven_second_cache_single_scan_no_ui_wait(self):
         clock, gate, called = list((0,)), threading.Event(), list()
         def loader():

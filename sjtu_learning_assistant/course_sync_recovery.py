@@ -9,6 +9,8 @@ from .knowledge_documents import MAX_COMPILED_TEXT_CHARS, digest, safe_destinati
 def issue_items(state):
     result = []
     for relative, item in state.get('items', {}).items():
+        if item.get('status') == 'missing':
+            continue
         if item.get('status') not in ('failed', 'pending', 'source_only') and not item.get('auto_paused') and not item.get('last_recovery'):
             continue
         if item.get('status') == 'pending' and not item.get('error') and not item.get('auto_paused') and not item.get('last_recovery'):

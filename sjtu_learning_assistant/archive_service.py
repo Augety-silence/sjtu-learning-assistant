@@ -65,6 +65,10 @@ class ArchiveError(RuntimeError):
     """可展示给用户的归档错误。"""
 
 
+class ArchiveSizeExceeded(ArchiveError):
+    """来源确实超过单文件安全上限，不是临时空间不足。"""
+
+
 @dataclass(frozen=True)
 class ArchiveFileContext:
     source_id: str
@@ -622,9 +626,11 @@ class ArchiveService:
     def download_temporary(self, source_id: str, directory: Path,
                            expected_size: int | None, cancelled=lambda: False) -> tuple[Path, int, str]:
         """独立 MD 队列的临时下载；不更改原件路径、下载状态或 AI 队列。"""
+        from .streaming_storage import sync_directory_chain
+
         _ensure_safe_directory(self.archive_root, directory)
         if expected_size is not None and expected_size > MAX_DOWNLOAD_BYTES:
-            raise ArchiveError("文件超过 500 MiB 安全上限。")
+            raise ArchiveSizeExceeded("文件超过 500 MiB 安全上限。")
         path, size, digest = self._stream_to_temporary(
             self._fetch_download_url(source_id), directory,
             checkpoint=lambda: self._temporary_checkpoint(cancelled))
@@ -640,6 +646,7 @@ class ArchiveService:
             target = directory / 'source.bin'
             os.link(path, target)  # 不覆盖任何既有对象；收据先落盘，支持中断恢复。
             path.unlink()
+            sync_directory_chain(directory, self.archive_root)
             return target, size, digest
         except BaseException:
             path.unlink(missing_ok=True)
@@ -1834,11 +1841,18 @@ class ArchiveService:
     def _stream_to_temporary(
         self, download_url: str, directory: Path, *, checkpoint=None
     ) -> tuple[Path, int, str]:
-        from .streaming_storage import remaining, StoragePaused
+        from .streaming_storage import remaining, StoragePaused, _StreamMeter
+        meter = _StreamMeter(directory, receipt_bytes=4096)
         # Leave room for the durable receipt in the shared temporary area.
         limit = remaining(MAX_DOWNLOAD_BYTES + 4096) - 4096
         if limit <= 0:
-            raise StoragePaused("临时空间不足，等待释放。")
+            raise StoragePaused("临时空间不足，等待释放。", file_specific=True)
+
+        def check_size(size):
+            if size > MAX_DOWNLOAD_BYTES:
+                raise ArchiveSizeExceeded("文件超过 500 MiB 安全上限。")
+            if size > limit:
+                raise StoragePaused("临时空间不足，等待释放。", file_specific=True)
         fd, temporary_name = tempfile.mkstemp(prefix=".sjtu-download-", dir=directory)
         temporary_path = Path(temporary_name)
         digest = hashlib.sha256()
@@ -1883,17 +1897,16 @@ class ArchiveService:
                                 raise ArchiveError(
                                     "下载响应 Content-Length 无效。"
                                 ) from exc
-                            if announced_size > limit:
-                                raise ArchiveError("文件超过 500 MiB 安全上限。")
+                            check_size(announced_size)
                         for chunk in response.iter_bytes(chunk_size=65536):
                             if checkpoint is not None:
                                 checkpoint()
-                            size += len(chunk)
-                            if size > limit:
-                                raise ArchiveError("文件超过 500 MiB 安全上限。")
+                            check_size(size + len(chunk))
+                            meter.write(output, chunk)
+                            size = meter.written
                             digest.update(chunk)
-                            output.write(chunk)
                         break
+                meter.finish(output)
                 output.flush()
                 os.fsync(output.fileno())
             return temporary_path, size, digest.hexdigest()

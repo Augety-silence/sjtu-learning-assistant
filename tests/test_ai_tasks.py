@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import httpx
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from sjtu_learning_assistant.ai_classifier import AIClassificationError, OpenAIClassificationClient
 from sjtu_learning_assistant.ai_tasks import (
@@ -14,7 +20,7 @@ from sjtu_learning_assistant.ai_tasks import (
     BudgetedAIClient,
     normalize_page_context,
 )
-from sjtu_learning_assistant.models import Base
+from sjtu_learning_assistant.models import AITask, AIUsageRecord, Base
 
 
 def ledger() -> AITaskLedger:
@@ -63,8 +69,329 @@ def test_page_context_is_bounded_and_task_budget_is_persisted():
     assert [event["kind"] for event in snapshot["events"]] == [
         "queued",
         "running",
+        "model_call_reserved",
         "usage",
     ]
+
+
+def _small_budget_task(store, budget):
+    task_id = store.create(None)["task"]["id"]
+    with Session(store.engine) as db, db.begin():
+        db.get(AITask, task_id).output_token_budget = budget
+    store.start(task_id)
+    return task_id
+
+
+def test_budget_snapshot_uses_one_read_and_never_flushes_or_estimates():
+    from sqlalchemy import event
+
+    store = ledger()
+    task_id = _small_budget_task(store, 1000)
+    first, _ = store.reserve_call(task_id, 350)
+    store.reserve_call(task_id, 300)
+    store.record_call(task_id, first, model="fake", requested_output_tokens=350, response={
+        "usage": {"prompt_tokens": 42, "completion_tokens": 25, "total_tokens": 67},
+    })
+    with Session(store.engine) as db:
+        row = db.get(AITask, task_id)
+        expected = store._remaining_output(db, row)
+        # The helper must not flush unrelated caller changes or trust stale ORM values.
+        row.prompt_tokens = 777
+        row.charged_output_tokens = 777
+        queries = []
+        def collect(conn, cursor, statement, parameters, context, executemany):
+            queries.append(statement.split()[0].upper())
+        event.listen(store.engine, 'before_cursor_execute', collect)
+        try:
+            result = store.output_budget_snapshot(db, row)
+        finally:
+            event.remove(store.engine, 'before_cursor_execute', collect)
+        assert queries == ['SELECT']
+        assert result == {"output_limit": 1000, "output_charged": 25, "output_pending_reserved": 300,
+                          "output_remaining": expected, "input_reported": 42, "input_estimate": None,
+                          "input_estimate_basis": "仅累计供应商已上报的输入 Token；未上报用量未知，无下一次请求的输入估算。"}
+        assert expected == 675
+        db.rollback()
+
+
+@pytest.mark.parametrize("entries,charged,held,remaining", [
+    ("empty", 0, 0, 1000), ("inflight", 0, 300, 700), ("unknown", 300, 0, 700),
+    ("legacy_gap", 0, None, 0), ("overrun", 600, None, 0),
+    ("invalid_reservation", 0, None, 0), ("legacy_reported", 40, 0, 960),
+])
+def test_budget_snapshot_agrees_with_admission_including_frozen_ledgers(entries, charged, held, remaining):
+    store = ledger()
+    identity = _small_budget_task(store, 1000)
+    if entries in {"inflight", "unknown", "overrun"}:
+        first, cap = store.reserve_call(identity, 300)
+        if entries != "inflight":
+            store.record_call(identity, first, model="fake", requested_output_tokens=cap, response=(
+                {"usage": {"prompt_tokens": 10, "completion_tokens": 600}}
+                if entries == "overrun" else None
+            ))
+    elif entries in {"legacy_gap", "legacy_reported"}:
+        with Session(store.engine) as db, db.begin():
+            row = db.get(AITask, identity)
+            row.model_calls = 1
+            if entries == "legacy_reported":
+                row.charged_output_tokens, row.prompt_tokens = 40, 15
+                db.add(AIUsageRecord(task_id=identity, call_index=1, model="fake", charged_output_tokens=40,
+                                     usage_status="reported", completion_tokens=40, prompt_tokens=15))
+    elif entries == "invalid_reservation":
+        store.append_event(identity, "model_call_reserved", {"call_index": 3, "output_tokens": 300})
+    with Session(store.engine) as db:
+        row = db.get(AITask, identity)
+        snapshot = store.output_budget_snapshot(db, row)
+        assert (snapshot["output_charged"], snapshot["output_pending_reserved"],
+                snapshot["output_remaining"]) == (charged, held, remaining)
+        assert snapshot["input_estimate"] is None
+        assert snapshot["input_reported"] == (10 if entries == "overrun" else 15 if entries == "legacy_reported" else 0)
+        if held is None:
+            with pytest.raises(AIBudgetExceeded):
+                store._remaining_output(db, row)
+        else:
+            assert store._remaining_output(db, row) == remaining
+
+
+def test_concurrent_agents_and_reopen_cannot_reuse_outstanding_output(tmp_path):
+    url = f"sqlite+pysqlite:///{tmp_path / 'output-ledger.sqlite'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    store = AITaskLedger(engine)
+    identity = _small_budget_task(store, 800)
+    barrier = Barrier(4)
+
+    def reserve(_):
+        worker = create_engine(url)  # independent connection pool per agent
+        try:
+            barrier.wait(timeout=10)
+            try:
+                return AITaskLedger(worker).reserve_call(identity, 400)
+            except AIBudgetExceeded:
+                return None
+        finally:
+            worker.dispose()
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            winners = [reservation for reservation in pool.map(reserve, range(4)) if reservation]
+        assert sorted(winners) == [(1, 400), (2, 400)]
+    finally:
+        engine.dispose()
+
+    # No usage was written: simulate workers lost after a committed reservation.
+    engine = create_engine(url)
+    store = AITaskLedger(engine)
+    try:
+        with pytest.raises(AIBudgetExceeded):
+            store.reserve_call(identity, 256)
+        observed = {"prompt_tokens": 12, "completion_tokens": 25, "total_tokens": 37}
+        assert store.record_call(identity, 2, model="fake", requested_output_tokens=1,
+                                 response={"usage": observed}) == observed
+        assert store.record_call(identity, 2, model="fake", requested_output_tokens=400,
+                                 response=None) == observed
+        assert store.reserve_call(identity, 500) == (3, 375)
+        task = store.get(identity)
+        assert task["task"]["usage"]["charged_output_tokens"] == 25
+        assert [e["kind"] for e in task["events"]].count("usage") == 1
+    finally:
+        engine.dispose()
+
+
+def test_process_exit_leaves_committed_reservation_charged_to_remaining_budget(tmp_path):
+    url = f"sqlite+pysqlite:///{tmp_path / 'crash-ledger.sqlite'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    identity = _small_budget_task(AITaskLedger(engine), 600)
+    engine.dispose()
+
+    child = """
+import os
+import sys
+from sqlalchemy import create_engine
+from sjtu_learning_assistant.ai_tasks import AITaskLedger
+ledger = AITaskLedger(create_engine(sys.argv[1]))
+assert ledger.reserve_call(sys.argv[2], 300) == (1, 300)
+os._exit(23)
+"""
+    process = subprocess.run([sys.executable, "-B", "-c", child, url, identity],
+                             capture_output=True, text=True, timeout=20)
+    assert process.returncode == 23, process.stderr
+    engine = create_engine(url)
+    try:
+        store = AITaskLedger(engine)
+        assert store.reserve_call(identity, 600) == (2, 300)
+        with pytest.raises(AIBudgetExceeded):
+            store.reserve_call(identity, 256)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_real_transport_output_floor_is_reserved_and_never_reaches_next_request(stream):
+    store = ledger()
+    identity = _small_budget_task(store, 511)
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        if stream:
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+                                  headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+
+    raw = OpenAIClassificationClient(api_key="fake", transport=httpx.MockTransport(handler), limiter=lambda: None)
+    client = BudgetedAIClient(raw, store, identity)
+    call = client.chat_completion_stream if stream else client.chat_completion
+    messages = [{"role": "user", "content": "synthetic"}]
+    try:
+        assert call(messages, max_tokens=5)["content"] == "ok"
+        with pytest.raises(AIBudgetExceeded):
+            call(messages, max_tokens=5)
+    finally:
+        raw.close()
+    assert [body["max_tokens"] for body in sent] == [256]
+    assert store.get(identity)["task"]["usage"]["charged_output_tokens"] == 256
+
+
+@pytest.mark.parametrize("usage,status,charged", [
+    ({}, "unknown", 400),
+    ({"completion_tokens": 5}, "partial", 400),
+    ({"prompt_tokens": 12, "completion_tokens": 0}, "partial", 400),
+    ({"prompt_tokens": 12, "completion_tokens": 50, "reasoning_tokens": 49}, "reported", 50),
+    ({"prompt_tokens": 12, "completion_tokens": 50, "reasoning_tokens": 410}, "partial", 410),
+    ({"prompt_tokens": 12, "completion_tokens": 410, "reasoning_tokens": 390}, "reported", 410),
+])
+def test_settlement_uses_durable_cap_and_reasoning_is_not_double_counted(usage, status, charged):
+    store = ledger()
+    identity = _small_budget_task(store, 1500)
+    index, _ = store.reserve_call(identity, 400)
+    store.record_call(identity, index, model="fake", requested_output_tokens=1, response={"usage": usage})
+    event = store.get(identity)["events"][-1]["payload"]
+    assert (event["status"], event["charged_output_tokens"], event["output_cap_exceeded"]) == (
+        status, charged, charged > 400,
+    )
+    if charged > 400:
+        with pytest.raises(AIBudgetExceeded, match="超过本地预留"):
+            store.reserve_call(identity, 256)
+    else:
+        assert store.reserve_call(identity, 1500) == (2, 1500 - charged)
+
+
+def test_interrupted_client_does_not_refund_provisional_reported_counts():
+    store = ledger()
+    identity = _small_budget_task(store, 900)
+
+    class InterruptedClient:
+        model = "fake"
+
+        def chat_completion(self, messages, **kwargs):
+            exc = RuntimeError("synthetic interruption")
+            exc.partial_response = {"usage": {"prompt_tokens": 11, "completion_tokens": 12, "total_tokens": 23}}
+            raise exc
+
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        BudgetedAIClient(InterruptedClient(), store, identity).chat_completion([], max_tokens=400)
+    assert store.get(identity)["task"]["usage"]["charged_output_tokens"] == 400
+    assert store.reserve_call(identity, 900) == (2, 500)
+
+
+@pytest.mark.parametrize("legacy", ["reported", "missing", "unpriced", "priced_unknown"])
+def test_existing_ledger_budget_never_resets(legacy):
+    store = ledger()
+    identity = _small_budget_task(store, 850)
+    with Session(store.engine) as db, db.begin():
+        task = db.get(AITask, identity)
+        task.model_calls = 1
+        if legacy != "missing":
+            good = legacy == "reported"
+            charge = 300 if legacy != "unpriced" else 5
+            task.charged_output_tokens = charge
+            db.add(AIUsageRecord(task_id=identity, call_index=1, model="fake", charged_output_tokens=charge,
+                                 usage_status="reported" if good else "unknown",
+                                 prompt_tokens=30 if good else None, completion_tokens=300 if good else None,
+                                 total_tokens=330 if good else None))
+    if legacy in {"missing", "unpriced"}:
+        with pytest.raises(AIBudgetExceeded, match="历史模型用量"):
+            store.reserve_call(identity, 850)
+    else:
+        assert store.reserve_call(identity, 850) == (2, 550)
+
+
+def test_stale_owner_recovery_does_not_fail_replacement_and_honors_cancel(monkeypatch):
+    store = ledger()
+    identity = _small_budget_task(store, 800)
+    store.append_event(identity, "runtime_owner", {"pid": 90000, "execution_id": "old"})
+
+    def replace_owner(_):
+        with store.register_execution(identity) as owner, Session(store.engine) as db, db.begin():
+            assert store.lock_task_row(db, identity).status == "running"
+            store._event(db, identity, "runtime_owner", owner)
+        return False  # prior PID is dead, but the event inspected is stale
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_owner_alive", replace_owner)
+        assert store.recover_interrupted(identity) == 0
+    assert store.get(identity)["task"]["status"] == "running"
+    store.release_execution(identity)
+    store.cancel(identity)
+    monkeypatch.setattr(store, "_owner_alive", lambda _: False)
+    assert store.recover_interrupted(identity) == 1
+    assert store.get(identity)["task"]["status"] == "cancelled"
+
+
+def test_same_process_owner_release_is_independent_of_missing_marker(monkeypatch):
+    monkeypatch.setattr("sjtu_learning_assistant.ai_tasks._process_start_marker", lambda _: None)
+    store = ledger()
+    identity = _small_budget_task(store, 800)
+    observer = AITaskLedger(store.engine)
+    store.claim_execution(identity)
+    owner = observer.execution_owner(identity)
+    assert owner["process_start"] is None and owner["process_instance"]
+    assert observer.recover_interrupted(identity) == 0
+    store.release_execution(identity)
+    assert observer.recover_interrupted(identity) == 1
+    assert observer.get(identity)["task"]["result"]["failure"]["category"] == "interrupted"
+
+
+@pytest.mark.parametrize("instance", [{}, {"process_instance": "different-instance"}])
+@pytest.mark.parametrize("marker", [None, "same-process-start"])
+def test_owner_without_matching_instance_remains_conservative(monkeypatch, instance, marker):
+    monkeypatch.setattr("sjtu_learning_assistant.ai_tasks._process_start_marker", lambda _: marker)
+    store = ledger()
+    identity = _small_budget_task(store, 800)
+    store.append_event(identity, "runtime_owner", {
+        "pid": os.getpid(), "execution_id": "not-in-memory", "process_start": marker, **instance,
+    })
+    assert store.recover_interrupted(identity) == 0
+    assert store.get(identity)["task"]["status"] == "running"
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="fork unavailable")
+def test_fork_has_fresh_instance_registry_and_can_register_inherited_ledger():
+    child = """
+import os
+from sqlalchemy import create_engine
+from sjtu_learning_assistant.ai_tasks import AITaskLedger
+store = AITaskLedger(create_engine('sqlite+pysqlite:///:memory:'))
+with store.register_execution('synthetic') as parent:
+    child = os.fork()
+    if child == 0:
+        try:
+            if store._owner_alive({**parent, 'pid': os.getpid(), 'execution_id': 'not-active', 'process_start': None}) is not True:
+                os._exit(11)
+            with store.register_execution('synthetic') as current:
+                if current['process_instance'] == parent['process_instance'] or not store._owner_alive(current):
+                    os._exit(12)
+            store.release_execution('synthetic')
+            os._exit(13 if store._owner_alive(current) else 0)
+        except BaseException:
+            os._exit(14)
+    assert os.waitpid(child, 0) == (child, 0)
+    assert store._owner_alive(parent)
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", child], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
 
 
 def test_chat_launched_from_a_page_keeps_context_but_uses_chat_budget():

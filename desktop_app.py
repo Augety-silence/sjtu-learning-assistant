@@ -1071,6 +1071,20 @@ class DesktopBridge:
         return self._service.ai_chat_send(*base_arguments, normalized)
 
     def _ai_chat_stream_start(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if "resume_task_id" in payload or "resume_revision" in payload:
+            revision = payload.get("resume_revision")
+            try:
+                _only_keys(payload, {"session_id", "content", "resume_task_id", "resume_revision"})
+                session_id = self._chat_session_id(payload)
+                task_id = _bounded_id(payload.get("resume_task_id"), limit=36, label="AI 任务标识")
+            except DashboardError:
+                raise DashboardError("续写请求无效。", category="resume_unavailable", retryable=False) from None
+            if (payload.get("content") != "继续" or type(revision) is not str or len(revision) != 64
+                    or any(char not in "0123456789abcdef" for char in revision)):
+                raise DashboardError("续写凭据无效，请重新打开对话。", category="resume_unavailable", retryable=False)
+            return self._service.ai_chat_stream_start(
+                session_id, "继续", resume_task_id=task_id, resume_revision=revision,
+            )
         _only_keys(
             payload,
             {
@@ -1493,12 +1507,14 @@ class DesktopBridge:
             raise DashboardError("必须明确选择是否释放本地空间。")
         return self._backup().start(remove_local=payload["remove_local"])
 
-    @staticmethod
-    def _backup_token_save(payload: Mapping[str, Any]) -> dict[str, bool]:
+    def _backup_token_save(self, payload: Mapping[str, Any]) -> dict[str, bool]:
         _only_keys(payload, {"token"})
         if "token" not in payload:
             raise DashboardError("缺少交大云盘 UserToken。")
         save_user_token(payload["token"])
+        on_saved = getattr(self._service, "notify_cloud_credentials_saved", None)
+        if callable(on_saved):
+            on_saved()
         return {"configured": True}
 
     @staticmethod
@@ -2697,6 +2713,11 @@ class DesktopBridge:
                 else exc.category if action.startswith("shuiyuan_") and isinstance(exc, CampusWebError)
                 else exc.code if isinstance(exc, (JAccountError, CampusSSOError)) else "operation_failed"
             )
+            if (action == "ai_chat_stream_start" and isinstance(exc, DashboardError)
+                    and exc.category in {"resume_cancelled", "resume_unavailable"}):
+                return {"ok": False, "error": {
+                    "code": exc.category, "message": safe_message(exc), "retryable": False,
+                }}
             return {
                 "ok": False,
                 "error": {"code": code, "message": safe_message(exc)},
@@ -4056,6 +4077,9 @@ def main() -> int:
     if tuple(sys.argv[1:2]) == ("--calendar-self-test",):
         from sjtu_learning_assistant.calendar_self_test import main as calendar_main
         return calendar_main()
+    if sys.argv[1:2] == ['--offline-iteration-self-test']:
+        from sjtu_learning_assistant.offline_iteration_self_test import main as iteration_main
+        return iteration_main(sys.argv[2:])
     if tuple(sys.argv[1:2]) == ("--startup-self-test",):
         from sjtu_learning_assistant.frontend_self_test import main as startup_main
         return startup_main(sys.argv[2:])

@@ -1,6 +1,7 @@
 """本地基础 MD 转换。仅留知识稿时不复制大型嵌入资源。"""
 from __future__ import annotations
 
+from contextlib import ExitStack, suppress
 import os
 from pathlib import Path
 import re
@@ -18,11 +19,37 @@ MAX_ASSET_BYTES = 256 * 1024**2
 
 
 def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: False, *, text_only=False) -> dict:
-    from .current_term_markdown import safe_path, file_fingerprint
+    from .current_term_markdown import safe_path
+
     if cancelled():
         raise InterruptedError()
-    suffix = Path(name).suffix.casefold()
+    destination = safe_path(destination)
     destination.mkdir(parents=True, exist_ok=False, mode=0o700)
+    with ExitStack() as rollback:
+        rollback.callback(_remove_empty, destination)
+        result = _convert_local(source, name, destination, cancelled, text_only, rollback)
+        rollback.pop_all()
+        return result
+
+
+def _remove_empty(directory):
+    with suppress(OSError):
+        directory.rmdir()
+
+
+def _remove_owned_output(path, identity):
+    # 只撤回这次已知创建的文件；若内容或身份变了，原样保留。
+    with suppress(OSError):
+        info = path.lstat()
+        if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) == identity:
+            path.unlink()
+
+
+def _convert_local(source, name, destination, cancelled, text_only, rollback):
+    from .current_term_markdown import safe_path, file_fingerprint
+    from .streaming_storage import StoragePaused, free_after_reserve
+
+    suffix = Path(name).suffix.casefold()
     assets, used = {}, 0
 
     def write(relative: str, payload: bytes):
@@ -33,14 +60,25 @@ def convert_local(source: Path, name: str, destination: Path, cancelled=lambda: 
         if used > MAX_ASSET_BYTES:
             raise DocumentTextError('转换资源超过完整保存上限；临时原件已保留。')
         target = safe_path(destination, relative)
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if len(payload) > free_after_reserve(target.parent):
+            raise StoragePaused('本地知识稿空间不足，等待释放。', file_specific=True)
+        if target.parent != destination and not target.parent.exists():
+            target.parent.mkdir(mode=0o700)
+            rollback.callback(_remove_empty, target.parent)
         fd, temp = tempfile.mkstemp(dir=target.parent)
         try:
-            with os.fdopen(fd, 'wb') as output:
+            try:
+                output = os.fdopen(fd, 'wb')
+            except BaseException:
+                os.close(fd)
+                raise
+            with output:
                 output.write(payload)
                 output.flush()
                 os.fsync(output.fileno())
+                info = os.fstat(output.fileno())
             os.link(temp, target)
+            rollback.callback(_remove_owned_output, target, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
         finally:
             Path(temp).unlink(missing_ok=True)
         if os.name != "nt":

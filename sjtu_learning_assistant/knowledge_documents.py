@@ -426,6 +426,7 @@ class DocumentCompiler:
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
                  content_recovery: bool = False, auto_execute_errors: bool = False,
                  authorized_recovery=None, static_pptx: bool = False,
+                 retry_attempt: int = 0,
                  progress_callback: Callable | None = None):
         if type(max_calls) is not int or not 0 <= max_calls <= 10_000:
             raise ValueError("max_calls 必须在 0—10000 内；0 表示不限")
@@ -437,6 +438,7 @@ class DocumentCompiler:
         self.auto_recovery = auto_recovery
         self.content_recovery = content_recovery or auto_execute_errors
         self.auto_execute_errors = auto_execute_errors
+        self.retry_attempt = max(0, int(retry_attempt))
         if authorized_recovery is not None and not callable(authorized_recovery.runner):
             raise ValueError("Authorized recovery requires the explicit single-request CLI transport.")
         self.authorized_recovery = authorized_recovery
@@ -904,6 +906,7 @@ class DocumentCompiler:
                 review_percent=self.review_percent, parallel_batches=self.parallel_batches,
                 auto_recovery=self.auto_recovery, content_recovery=self.content_recovery,
                 auto_execute_errors=self.auto_execute_errors,
+                retry_attempt=self.retry_attempt,
                 authorized_recovery=recovery).compile(entries)
             report['model_fallbacks'] = list(self.model_fallbacks)
         except ValueError as exc:
@@ -979,6 +982,7 @@ class DocumentCompiler:
                 parallel_batches=self.parallel_batches, auto_recovery=self.auto_recovery,
                 content_recovery=self.content_recovery, auto_execute_errors=self.auto_execute_errors,
                 max_summary_chars=summary_limit,
+                retry_attempt=self.retry_attempt,
                 authorized_recovery=recovery).compile(list(static.pages))
         except ValueError as exc:
             raise DocumentTextError(str(exc)) from None

@@ -7,10 +7,11 @@ import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, inspect, literal, select, true, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -18,9 +19,13 @@ from sjtu_learning_assistant.ai_capabilities import ai_task_catalog
 from sjtu_learning_assistant.backup_checkpoint import _process_alive
 from sjtu_learning_assistant.transcript_service import _process_start_marker
 from sjtu_learning_assistant.ai_classifier import extract_token_usage
+from sjtu_learning_assistant.ai_limits import MAX_OUTPUT_TOKENS_PER_CALL
 from sjtu_learning_assistant.models import AITask, AITaskEvent, AIUsageRecord
 
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
+_ACTIVE_STATUSES = frozenset({"queued", "running"})
+_CALL_RESERVATION = "model_call_reserved"
+_MIN_OUTPUT_TOKENS = 256  # Both OpenAI-compatible request paths enforce this floor.
 PAGE_CONTEXT_KEYS = frozenset({"page_id", "source", "title", "entity_ids", "selection"})
 # Event sequence = max()+1 inside a deferred transaction: a concurrent writer (worker
 # deltas vs. UI cancel) can make SQLite WAL return SQLITE_BUSY_SNAPSHOT or PostgreSQL
@@ -28,6 +33,19 @@ PAGE_CONTEXT_KEYS = frozenset({"page_id", "source", "title", "entity_ids", "sele
 _WRITE_RETRY_DELAYS = (0.05, 0.1, 0.2)
 _ACTIVE_EXECUTIONS: set[str] = set()
 _EXECUTION_LOCK = threading.Lock()
+_PROCESS_INSTANCE = uuid.uuid4().hex
+
+
+def _reset_execution_registry_after_fork() -> None:
+    global _EXECUTION_LOCK, _PROCESS_INSTANCE
+    # The parent's lock may have been held by a thread absent in the child.
+    _EXECUTION_LOCK = threading.Lock()
+    _ACTIVE_EXECUTIONS.clear()
+    _PROCESS_INSTANCE = uuid.uuid4().hex
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_execution_registry_after_fork)
 
 
 def _retry_write(operation: Callable[[], Any]) -> Any:
@@ -141,51 +159,89 @@ class AITaskLedger:
         self.engine = engine
         self.now = now_provider or (lambda: datetime.now(timezone.utc))
         self._execution_ids: dict[str, str] = {}
+        self._execution_instance = _PROCESS_INSTANCE
 
-    def claim_execution(self, task_id: str) -> None:
-        """Persist the executor identity; another window must not interrupt it."""
+    def _refresh_execution_ids(self) -> None:
+        # Called under _EXECUTION_LOCK; inherited ledger objects have no child workers.
+        if self._execution_instance != _PROCESS_INSTANCE:
+            self._execution_ids.clear()
+            self._execution_instance = _PROCESS_INSTANCE
+
+    @staticmethod
+    def lock_task_row(session: Session, task_id: str) -> AITask | None:
+        """Serialize task writers before reading any state in this transaction."""
+        # A first-statement UPDATE takes SQLite's write lock and also acquires
+        # the matching task's row lock on PostgreSQL. SELECT FOR UPDATE alone
+        # is silently ignored by SQLite. Suppress the column's onupdate default.
+        session.execute(update(AITask).where(AITask.id == task_id).values(updated_at=AITask.updated_at))
+        return session.get(AITask, task_id, populate_existing=True)
+
+    @contextmanager
+    def register_execution(self, task_id: str):
+        """Wrap the owner-writing transaction; keep its nonce until worker release."""
         execution_id = uuid.uuid4().hex
         with _EXECUTION_LOCK:
+            self._refresh_execution_ids()
             if task_id in self._execution_ids:
                 raise AITaskError("AI 任务已有执行线程。")
             self._execution_ids[task_id] = execution_id
             _ACTIVE_EXECUTIONS.add(execution_id)
         try:
-            self.append_event(task_id, "runtime_owner", {
-                "pid": os.getpid(), "process_start": _process_start_marker(os.getpid()),
-                "execution_id": execution_id,
-            })
+            pid = os.getpid()
+            yield {"pid": pid, "process_start": _process_start_marker(pid),
+                   "process_instance": _PROCESS_INSTANCE, "execution_id": execution_id}
         except BaseException:
             self.release_execution(task_id)
             raise
 
+    def claim_execution(self, task_id: str) -> None:
+        """Persist the executor identity; another window must not interrupt it."""
+        def write(owner):
+            with Session(self.engine) as session, session.begin():
+                task = self.lock_task_row(session, task_id)
+                if task is None or task.status not in _ACTIVE_STATUSES:
+                    raise AITaskError("AI 任务状态无效。")
+                previous = self._latest_owner(session, task_id)
+                if previous is not None and self._owner_alive(previous[1]):
+                    raise AITaskError("AI 任务已有执行线程。")
+                self._event(session, task_id, "runtime_owner", owner)
+
+        with self.register_execution(task_id) as owner:
+            _retry_write(lambda: write(owner))
+
     def release_execution(self, task_id: str) -> None:
         with _EXECUTION_LOCK:
+            self._refresh_execution_ids()
             identity = self._execution_ids.pop(task_id, None)
             if identity is not None:
                 _ACTIVE_EXECUTIONS.discard(identity)
 
+    @staticmethod
+    def _latest_owner(session: Session, task_id: str) -> tuple[int, dict[str, Any]] | None:
+        event = session.execute(select(AITaskEvent.sequence, AITaskEvent.payload).where(
+            AITaskEvent.task_id == task_id, AITaskEvent.kind == "runtime_owner"
+        ).order_by(AITaskEvent.sequence.desc()).limit(1)).first()
+        if event is None or not isinstance(event.payload, Mapping):
+            return None
+        return event.sequence, dict(event.payload)
+
     def execution_owner(self, task_id: str) -> dict[str, Any] | None:
         with Session(self.engine) as session:
-            payload = session.scalar(select(AITaskEvent.payload).where(
-                AITaskEvent.task_id == task_id, AITaskEvent.kind == "runtime_owner"
-            ).order_by(AITaskEvent.sequence.desc()).limit(1))
-        return dict(payload) if isinstance(payload, Mapping) else None
+            owner = self._latest_owner(session, task_id)
+            return owner[1] if owner is not None else None
 
     @staticmethod
     def _owner_alive(owner: Mapping[str, Any]) -> bool:
         pid = owner.get("pid")
         if type(pid) is not int or pid <= 0:
             return True  # Unknown ownership is not proof of an interrupted task.
-        if pid == os.getpid():
-            with _EXECUTION_LOCK:
-                if owner.get("execution_id") in _ACTIVE_EXECUTIONS:
-                    return True
-            marker = _process_start_marker(pid)
-            if marker is None or not owner.get("process_start"):
+        if pid == os.getpid() and owner.get("process_instance") == _PROCESS_INSTANCE:
+            execution_id = owner.get("execution_id")
+            if type(execution_id) is not str or not execution_id:
                 return True
-            return False  # This process has no executor for the persisted nonce.
-        if not _process_alive(pid):
+            with _EXECUTION_LOCK:
+                return execution_id in _ACTIVE_EXECUTIONS
+        if pid != os.getpid() and not _process_alive(pid):
             return False
         marker = _process_start_marker(pid)
         expected = owner.get("process_start")
@@ -200,13 +256,25 @@ class AITaskLedger:
             identities = tuple(session.scalars(query))
         recovered = 0
         for identity in identities:
-            owner = self.execution_owner(identity)
-            if owner is None or self._owner_alive(owner):
+            with Session(self.engine) as session:
+                owner = self._latest_owner(session, identity)
+            if owner is None or self._owner_alive(owner[1]):
                 continue
-            self.fail(identity, "AI 执行连接已中断，原始输入和已记录结果保留；请继续发送。",
-                      category="interrupted", retryable=True)
-            recovered += 1
+            recovered += int(_retry_write(lambda: self._interrupt_owner_once(identity, owner)))
         return recovered
+
+    def _interrupt_owner_once(self, task_id: str, expected_owner: tuple[int, dict[str, Any]]) -> bool:
+        with Session(self.engine) as session, session.begin():
+            row = self.lock_task_row(session, task_id)
+            if row is None or row.status not in _ACTIVE_STATUSES:
+                return False
+            if self._latest_owner(session, task_id) != expected_owner:
+                return False  # An executor claimed this task after the liveness check.
+            self._finish_failure(session, row, {
+                "message": "AI 执行连接已中断，原始输入和已记录结果保留；请继续发送。",
+                "category": "interrupted", "retryable": True,
+            })
+            return True
 
     @staticmethod
     def _event(session: Session, task_id: str, kind: str, payload: Mapping[str, Any]) -> AITaskEvent:
@@ -270,7 +338,7 @@ class AITaskLedger:
 
     def _start_once(self, task_id: str) -> None:
         with Session(self.engine) as session, session.begin():
-            row = session.get(AITask, task_id)
+            row = self.lock_task_row(session, task_id)
             if row is None:
                 raise AITaskError("AI 任务不存在。")
             if row.cancel_requested:
@@ -299,12 +367,110 @@ class AITaskLedger:
         return int(_retry_write(write))
 
     def reserve_call(self, task_id: str, requested_output_tokens: int) -> tuple[int, int]:
-        requested = max(1, int(requested_output_tokens))
+        requested = max(_MIN_OUTPUT_TOKENS, min(int(requested_output_tokens), MAX_OUTPUT_TOKENS_PER_CALL))
         return _retry_write(lambda: self._reserve_call_once(task_id, requested))
+
+    @staticmethod
+    def _validated_reservations(events, model_calls: int) -> dict[int, int]:
+        reservations: dict[int, int] = {}
+        for event in events:
+            index = event.get("call_index") if isinstance(event, Mapping) else None
+            cap = event.get("output_tokens") if isinstance(event, Mapping) else None
+            if (type(index) is not int or not 1 <= index <= model_calls or index in reservations
+                    or type(cap) is not int or not _MIN_OUTPUT_TOKENS <= cap <= MAX_OUTPUT_TOKENS_PER_CALL):
+                raise AIBudgetExceeded("本任务的输出 Token 预留记录无法核对，已停止新的模型调用。")
+            reservations[index] = cap
+        return reservations
+
+    @classmethod
+    def _call_reservations(cls, session: Session, row: AITask) -> dict[int, int]:
+        return cls._validated_reservations(session.scalars(select(AITaskEvent.payload).where(
+            AITaskEvent.task_id == row.id, AITaskEvent.kind == _CALL_RESERVATION,
+        )), row.model_calls)
+
+    @staticmethod
+    def _validated_pending(model_calls: int, charged: int, reservations: dict[int, int], settled) -> int:
+        if (any(not 1 <= index <= model_calls for index in settled)
+                or len(set(reservations) | set(settled)) != model_calls
+                or any(usage.charged_output_tokens < 0 for usage in settled.values())
+                or sum(usage.charged_output_tokens for usage in settled.values()) > charged):
+            # Older code committed a call count but not a reservation. If its
+            # receipt is absent we cannot infer the cap or release any budget.
+            raise AIBudgetExceeded("本任务的历史模型用量无法核对，已封存剩余输出 Token 预算。")
+        for index, usage in settled.items():
+            if index in reservations:
+                if usage.charged_output_tokens > reservations[index]:
+                    raise AIBudgetExceeded("供应商报告的输出用量超过本地预留，已停止新的模型调用。")
+            elif (usage.completion_tokens is None and usage.charged_output_tokens < _MIN_OUTPUT_TOKENS
+                  or usage.completion_tokens is not None and (
+                      usage.usage_status != "reported" or usage.completion_tokens <= 0
+                      or not usage.prompt_tokens or usage.charged_output_tokens < usage.completion_tokens
+                      or (usage.total_tokens is not None
+                          and usage.total_tokens != usage.prompt_tokens + usage.completion_tokens)
+                  )):
+                # Legacy partial usage, or missing usage charged below the
+                # transport floor, does not prove the original cap was covered.
+                raise AIBudgetExceeded("本任务的历史模型用量无法核对，已封存剩余输出 Token 预算。")
+        return sum(cap for index, cap in reservations.items() if index not in settled)
+
+    @classmethod
+    def _remaining_output(cls, session: Session, row: AITask) -> int:
+        reservations = cls._call_reservations(session, row)
+        settled = {usage.call_index: usage for usage in session.scalars(
+            select(AIUsageRecord).where(AIUsageRecord.task_id == row.id)
+        )}
+        held = cls._validated_pending(row.model_calls, row.charged_output_tokens, reservations, settled)
+        return max(0, row.output_token_budget - row.charged_output_tokens - held)
+
+    @classmethod
+    def output_budget_snapshot(cls, session: Session, task: AITask) -> dict[str, Any]:
+        """Read persisted facts in one SELECT; never reserve, refund or flush caller changes."""
+        identity = inspect(task).identity
+        if identity is None:
+            raise AITaskError("AI 任务不存在。")
+        task_id = identity[0]
+        # One statement provides a coherent view on SQLite (even with legacy
+        # transaction control) and PostgreSQL READ COMMITTED. UNION the two
+        # receipt streams; joining them together would multiply rows per call.
+        usage_columns = (AIUsageRecord.call_index, AIUsageRecord.charged_output_tokens,
+                         AIUsageRecord.usage_status, AIUsageRecord.prompt_tokens,
+                         AIUsageRecord.completion_tokens, AIUsageRecord.total_tokens)
+        receipts = select(AITaskEvent.id.label('reservation_id'), AITaskEvent.payload,
+                          *(literal(None).label(col.key) for col in usage_columns)).where(
+            AITaskEvent.task_id == task_id, AITaskEvent.kind == _CALL_RESERVATION,
+        ).union_all(select(literal(None), literal(None), *usage_columns).where(
+            AIUsageRecord.task_id == task_id,
+        )).subquery()
+        stmt = select(AITask.output_token_budget, AITask.charged_output_tokens.label('task_charge'),
+                      AITask.prompt_tokens.label('input_reported'), AITask.model_calls,
+                      receipts.c.reservation_id, receipts.c.payload, receipts.c.call_index,
+                      receipts.c.charged_output_tokens, receipts.c.usage_status,
+                      receipts.c.prompt_tokens, receipts.c.completion_tokens, receipts.c.total_tokens
+                      ).select_from(AITask).outerjoin(receipts, true()).where(AITask.id == task_id)
+        with session.no_autoflush:
+            lines = session.execute(stmt).all()
+        if not lines:
+            raise AITaskError("AI 任务不存在。")
+        header = lines[0]
+        settled = {line.call_index: line for line in lines if line.call_index is not None}
+        pending = None
+        remaining = 0
+        try:
+            reservations = cls._validated_reservations(
+                (line.payload for line in lines if line.reservation_id is not None), header.model_calls,
+            )
+            pending = cls._validated_pending(header.model_calls, header.task_charge, reservations, settled)
+            remaining = max(0, header.output_token_budget - header.task_charge - pending)
+        except AIBudgetExceeded:
+            pass  # A frozen ledger has no spendable output; do not invent a reservation size.
+        return {"output_limit": header.output_token_budget, "output_charged": header.task_charge,
+                "output_pending_reserved": pending, "output_remaining": remaining,
+                "input_reported": header.input_reported, "input_estimate": None,
+                "input_estimate_basis": "仅累计供应商已上报的输入 Token；未上报用量未知，无下一次请求的输入估算。"}
 
     def _reserve_call_once(self, task_id: str, requested: int) -> tuple[int, int]:
         with Session(self.engine) as session, session.begin():
-            row = session.get(AITask, task_id)
+            row = self.lock_task_row(session, task_id)
             if row is None:
                 raise AITaskError("AI 任务不存在。")
             if row.cancel_requested:
@@ -315,11 +481,14 @@ class AITaskLedger:
                 raise AIBudgetExceeded("本任务已达到模型调用次数上限。")
             if row.prompt_tokens >= row.input_token_budget and row.model_calls > 0:
                 raise AIBudgetExceeded("本任务已达到输入 Token 预算。")
-            remaining = row.output_token_budget - row.charged_output_tokens
-            if remaining <= 0:
+            remaining = self._remaining_output(session, row)
+            if remaining < _MIN_OUTPUT_TOKENS:
                 raise AIBudgetExceeded("本任务已达到输出 Token 预算。")
             allowed = min(requested, remaining)
             row.model_calls += 1
+            self._event(session, task_id, _CALL_RESERVATION, {
+                "call_index": row.model_calls, "output_tokens": allowed,
+            })
             return row.model_calls, allowed
 
     def record_call(
@@ -330,49 +499,67 @@ class AITaskLedger:
         model: str,
         requested_output_tokens: int,
         response: object | None,
+        interrupted: bool = False,
     ) -> dict[str, Any]:
         usage = extract_token_usage(response)
         metadata = response.get("response_metadata") if isinstance(response, Mapping) else None
-        finish_reason = metadata.get("finish_reason") if isinstance(metadata, Mapping) else None
-        status = (
-            "reported"
-            if "prompt_tokens" in usage and "completion_tokens" in usage
-            else "partial"
-            if usage
-            else "unknown"
-        )
-        charged = int(usage.get("completion_tokens", requested_output_tokens))
-        _retry_write(
-            lambda: self._record_call_once(
-                task_id, call_index, model, usage, status, finish_reason, charged
-            )
-        )
-        return usage
+        reason = metadata.get("finish_reason") if isinstance(metadata, Mapping) else None
+        finish_reason = reason[:32] if type(reason) is str else None
+        return _retry_write(lambda: self._record_call_once(
+            task_id, call_index, model, usage, finish_reason,
+            requested_output_tokens, interrupted or finish_reason == "interrupted",
+        ))
 
     def _record_call_once(
         self,
         task_id: str,
         call_index: int,
         model: str,
-        usage: Mapping[str, int],
-        status: str,
-        finish_reason: object,
-        charged: int,
-    ) -> None:
+        usage: dict[str, int],
+        finish_reason: str | None,
+        requested: int,
+        interrupted: bool,
+    ) -> dict[str, Any]:
         with Session(self.engine) as session, session.begin():
-            row = session.get(AITask, task_id)
+            row = self.lock_task_row(session, task_id)
             if row is None:
                 raise AITaskError("AI 任务不存在。")
-            if session.scalar(
-                select(AIUsageRecord.id).where(
-                    AIUsageRecord.task_id == task_id,
-                    AIUsageRecord.call_index == call_index,
-                )
-            ) is not None:
-                raise AITaskError("AI 用量记录重复。")
+            if type(call_index) is not int or not 1 <= call_index <= row.model_calls:
+                raise AITaskError("AI 用量记录不对应已登记的模型调用。")
+            existing = session.scalar(select(AIUsageRecord).where(
+                AIUsageRecord.task_id == task_id, AIUsageRecord.call_index == call_index,
+            ))
+            if existing is not None:
+                # First settlement wins; retries never refund or double charge.
+                prior = session.scalar(select(AITaskEvent.payload).where(
+                    AITaskEvent.task_id == task_id, AITaskEvent.kind == "usage",
+                    AITaskEvent.payload["call_index"].as_integer() == call_index,
+                ))
+                if isinstance(prior, Mapping) and isinstance(prior.get("provider_usage"), dict):
+                    return dict(prior["provider_usage"])
+                return {key: value for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                        if (value := getattr(existing, key)) is not None}
+
+            # A pre-upgrade in-flight caller can still settle its known index;
+            # use its original cap, including the transport's implicit floor.
+            reserved = self._call_reservations(session, row).get(call_index)
+            cap = reserved if reserved is not None else max(
+                _MIN_OUTPUT_TOKENS, min(int(requested), MAX_OUTPUT_TOKENS_PER_CALL),
+            )
             prompt = usage.get("prompt_tokens")
             completion = usage.get("completion_tokens")
             total = usage.get("total_tokens")
+            reasoning = usage.get("reasoning_tokens", 0)
+            # OpenAI-compatible reasoning is a subset of completion tokens, not
+            # additive. An inconsistent report cannot release any reservation.
+            trustworthy = (not interrupted and prompt is not None and prompt > 0
+                           and completion is not None and completion > 0
+                           and reasoning <= completion
+                           and (total is None or total == prompt + completion))
+            observed_output = max(completion or 0, reasoning,
+                                  total - prompt if total is not None and prompt is not None else 0)
+            charged = observed_output if trustworthy else max(cap, observed_output)
+            status = "reported" if trustworthy else "partial" if usage else "unknown"
             row.prompt_tokens += int(prompt or 0)
             row.completion_tokens += int(completion or 0)
             row.total_tokens += int(total or 0)
@@ -389,29 +576,27 @@ class AITaskLedger:
                     total_tokens=total,
                     charged_output_tokens=charged,
                     usage_status=status,
-                    finish_reason=finish_reason if type(finish_reason) is str else None,
+                    finish_reason=finish_reason,
                 )
             )
-            self._event(
-                session,
-                task_id,
-                "usage",
-                {
-                    "call_index": call_index,
-                    "status": status,
-                    "prompt_tokens": prompt,
-                    "completion_tokens": completion,
-                    "total_tokens": total,
-                    "charged_output_tokens": charged,
-                },
-            )
+            self._event(session, task_id, "usage", {
+                "call_index": call_index,
+                "status": status,
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "total_tokens": total,
+                "charged_output_tokens": charged,
+                "provider_usage": usage,
+                "output_cap_exceeded": observed_output > cap,
+            })
+            return usage
 
     def complete(self, task_id: str, result: Mapping[str, Any]) -> None:
         _retry_write(lambda: self._complete_once(task_id, result))
 
     def _complete_once(self, task_id: str, result: Mapping[str, Any]) -> None:
         with Session(self.engine) as session, session.begin():
-            row = session.get(AITask, task_id)
+            row = self.lock_task_row(session, task_id)
             if row is None:
                 raise AITaskError("AI 任务不存在。")
             if row.status in TERMINAL_STATUSES:
@@ -450,28 +635,30 @@ class AITaskLedger:
             "category": safe_category,
             "retryable": bool(retryable),
         }
-        _retry_write(lambda: self._fail_once(task_id, safe, failure))
+        _retry_write(lambda: self._fail_once(task_id, failure))
 
-    def _fail_once(self, task_id: str, safe: str, failure: dict[str, Any]) -> None:
+    def _fail_once(self, task_id: str, failure: dict[str, Any]) -> None:
         with Session(self.engine) as session, session.begin():
-            row = session.get(AITask, task_id)
+            row = self.lock_task_row(session, task_id)
             if row is None or row.status in TERMINAL_STATUSES:
                 return
-            if row.cancel_requested:
-                row.status = "cancelled"
-                row.finished_at = self.now()
-                self._event(session, task_id, "cancelled", {})
-                return
-            row.status = "failed"
-            row.error_text = safe
-            row.result = {**dict(row.result or {}), "failure": failure}
-            row.finished_at = self.now()
-            self._event(session, task_id, "failed", failure)
+            self._finish_failure(session, row, failure)
+
+    def _finish_failure(self, session: Session, row: AITask, failure: dict[str, Any]) -> None:
+        row.finished_at = self.now()
+        if row.cancel_requested:
+            row.status = "cancelled"
+            self._event(session, row.id, "cancelled", {})
+            return
+        row.status = "failed"
+        row.error_text = failure["message"]
+        row.result = {**dict(row.result or {}), "failure": failure}
+        self._event(session, row.id, "failed", failure)
 
     def cancel(self, task_id: str) -> dict[str, Any]:
         def write() -> None:
             with Session(self.engine) as session, session.begin():
-                row = session.get(AITask, task_id)
+                row = self.lock_task_row(session, task_id)
                 if row is None:
                     raise AITaskError("AI 任务不存在。")
                 # 重试保留首次取消事件，晚到请求保留已提交的终态结果。
@@ -493,7 +680,7 @@ class AITaskLedger:
 
     def _finish_cancelled_once(self, task_id: str) -> None:
         with Session(self.engine) as session, session.begin():
-            row = session.get(AITask, task_id)
+            row = self.lock_task_row(session, task_id)
             if row is None or row.status in TERMINAL_STATUSES:
                 return
             row.status = "cancelled"
@@ -602,11 +789,13 @@ class BudgetedAIClient:
         call_index, allowed = self._ledger.reserve_call(self._task_id, requested)
         kwargs["max_tokens"] = allowed
         response: dict[str, Any] | None = None
+        interrupted = True
         try:
             response = getattr(self._client, method)(messages, **kwargs)
+            interrupted = False
             return response
-        except Exception as exc:
-            # 中断响应也是已付费请求：保留上游已给的实际用量，无计数时仍保守计费。
+        except BaseException as exc:
+            # Keep provisional counters without treating them as a refund.
             partial = getattr(exc, 'partial_response', None)
             if type(partial) is dict:
                 response = partial
@@ -618,6 +807,7 @@ class BudgetedAIClient:
                 model=self.model,
                 requested_output_tokens=allowed,
                 response=response,
+                interrupted=interrupted,
             )
 
     def chat_completion(self, messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:

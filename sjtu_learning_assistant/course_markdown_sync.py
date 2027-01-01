@@ -25,7 +25,7 @@ from sjtu_learning_assistant.summary_policy import retry_delay_seconds, recovery
 
 OUTPUT_FOLDER = "Knowledge Markdown"
 RECOVERY_VERSION = "pdfium-citations-structure-20261123-v1"
-AUTO_EXECUTE_RECOVERY_VERSION = "auto-execute-errors-20261226-v1"
+AUTO_EXECUTE_RECOVERY_VERSION = "auto-execute-errors-20261231-v2"
 AUTO_EXECUTE_MAX_ATTEMPTS = 12
 HARD_BLOCK_DIAGNOSIS_CODES = frozenset({
     "account_payment_required",
@@ -388,6 +388,14 @@ class CourseMarkdownSync:
         candidates = [path for path in candidates if path.suffix.casefold() in AUTO_COURSE_SUFFIXES]
         active_ids = {digest(path.relative_to(source).as_posix().encode())[:16]
                       for path in candidates if path.is_relative_to(source) and path.is_file() and not path.is_symlink()}
+        # 已不在磁盘上的陈旧登记项标记为 missing，避免永久显示为失败/待处理。
+        for relative, item in list(state['items'].items()):
+            if (source / relative).is_file():
+                continue
+            if item.get('status') != 'missing':
+                item.update(status='missing')
+                for key in ('error', 'retry_after', 'auto_paused', 'last_recovery'):
+                    item.pop(key, None)
         persist()  # 路径变化后，即便无需新转换，也要更新活跃来源与可重试项。
         with self._guard:
             requests = self._manual_requests
@@ -483,11 +491,26 @@ class CourseMarkdownSync:
                         retained += 1
                         persist()
                         continue
+                mirror = safe_destination(target, target / "Courses" / Path(relative + ".md"))
+                allowed = {item.get("mirror_hash"), item.get("pending_hash")} - {None}
+                stale_deleted_mirror_restored = (
+                    "已被删除" in str(item.get("error", ""))
+                    and mirror.is_file()
+                    and digest(mirror.read_bytes()) in allowed
+                )
+                if self.auto_execute_errors and stale_deleted_mirror_restored:
+                    # 归档恢复后镜像已重新出现且哈希一致：自动撤销由旧竞态留下的暂停。
+                    item.update(status="pending", auto_execute_attempts=0,
+                                auto_execute_version=AUTO_EXECUTE_RECOVERY_VERSION)
+                    item.pop("auto_paused", None)
+                    item.pop("retry_after", None)
+                    item.pop("error", None)
+                    persist()
                 if (self.auto_execute_errors
                         and item.get("status") != "retained"
                         and (item.get("status") in ("failed", "pending") or item.get("auto_paused"))
                         and item.get("auto_execute_version") != AUTO_EXECUTE_RECOVERY_VERSION
-                        and not _is_hard_stop_error(item.get("error", ""))):
+                        and (not _is_hard_stop_error(item.get("error", "")) or stale_deleted_mirror_restored)):
                     # 保留已有 attempts 与付费检查点，仅唤醒可自动恢复的编译错误一次。
                     item.update(auto_execute_version=AUTO_EXECUTE_RECOVERY_VERSION, auto_execute_attempts=0)
                     item.pop("auto_paused", None)
@@ -509,8 +532,6 @@ class CourseMarkdownSync:
                     item.update(recovery_version=RECOVERY_VERSION)
                     item.pop('retry_after', None)
                     persist()
-                mirror = safe_destination(target, target / "Courses" / Path(relative + ".md"))
-                allowed = {item.get("mirror_hash"), item.get("pending_hash")} - {None}
                 if mirror.exists() and (not mirror.is_file() or digest(mirror.read_bytes()) not in allowed):
                     raise DocumentTextError("对应 MD 为未登记文件或已被人工修改，未覆盖。")
                 if item.get("mirror_hash") and not mirror.exists():
@@ -796,6 +817,7 @@ class CourseMarkdownSync:
                               content_recovery=(entry[1] in manual_retries or self.auto_execute_errors),
                               auto_execute_errors=self.auto_execute_errors,
                               static_pptx=self.static_pptx_policy,
+                              retry_attempt=int(item.get('attempts', 0) or 0),
                               progress_callback=progress)
             if self.slice_calls and entry[1] not in manual_retries:
                 kwargs.update(slice_calls=effective_slice_calls, text_first=True)

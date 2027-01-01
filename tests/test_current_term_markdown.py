@@ -32,6 +32,84 @@ def setup(tmp_path):
     yield engine,root,settings,downloader,make
     engine.dispose()
 
+def test_inventory_batches_only_side_effect_free_rows(setup):
+    from sqlalchemy import event
+    engine, _, _, downloader, make = setup
+    with Session(engine) as session, session.begin():
+        first = session.get(CourseFile, 2)
+        first.display_name = 'existing.zip'
+        session.add_all([CourseFile(source_id=f'bulk-{i}', course_id=first.course_id,
+                                    display_name=f'{i}.zip', is_active=True, last_seen_at=first.last_seen_at)
+                         for i in range(1023)])
+    commits = []
+    def committed(connection):
+        commits.append(1)
+    event.listen(engine, 'commit', committed)
+    try:
+        worker = make()
+        cold = worker.run_once(); cold_count = len(commits)
+        commits.clear()
+        warm = worker.run_once(); warm_count = len(commits)
+    finally:
+        event.remove(engine, 'commit', committed)
+    assert cold['unsupported'] == warm['unsupported'] == 1024
+    print(f'批量登记：冷扫描提交 {cold_count}，不变复扫提交 {warm_count}')
+    assert cold_count <= 17 and warm_count == 0
+    downloader.assert_not_called()
+
+
+def test_markdown_inventory_reads_payload_once(tmp_path, monkeypatch):
+    import os
+    from sjtu_learning_assistant.current_term_markdown import verify_md
+    path = tmp_path / 'text.md'; path.write_text('验收正文。' * 100, encoding='utf-8')
+    job_record = dict(md_path='text.md', md_fingerprint=file_fingerprint(path), assets={})
+    opened = []
+    original = os.open
+    def count(path_arg, *args, **kwargs):
+        if path_arg == path:
+            opened.append(path_arg)
+        return original(path_arg, *args, **kwargs)
+    monkeypatch.setattr(os, 'open', count)
+    for _ in range(1024):
+        assert verify_md(tmp_path, job_record, full=True) == path
+    print(f'1024 次完整 MD 核验：打开正文 {len(opened)} 次')
+    assert len(opened) == 1024
+    path.write_text('修改正文。' * 100, encoding='utf-8')
+    with pytest.raises(ValueError):
+        verify_md(tmp_path, job_record, full=True)
+
+
+def test_inventory_cache_is_bounded_to_readonly_checks(tmp_path, monkeypatch):
+    import os
+    from sjtu_learning_assistant import current_term_markdown as worker
+    if os.name == 'nt':
+        pytest.skip('Windows 不启用基于路径 ctime 的快路径')
+    path = tmp_path/'stable.md'; path.write_bytes(b'aaaa')
+    assets = tmp_path/'attachment'; assets.write_bytes(b'xx')
+    row = dict(md_path=path.name, md_fingerprint=file_fingerprint(path), assets={assets.name:file_fingerprint(assets)})
+    future = worker.time.time_ns() + 1_000_000_000
+    monkeypatch.setattr(worker.time, 'time_ns', lambda: future)
+    actual_open = os.open; reads = []
+    def observed(p, *args, **kwargs):
+        if p == path:
+            reads.append(p)
+        return actual_open(p, *args, **kwargs)
+    monkeypatch.setattr(os, 'open', observed)
+    cache = {}
+    for _ in range(1024):
+        worker.verify_md(tmp_path, row, inventory_cache=cache)
+    assert len(reads) == 1
+    worker.verify_md(tmp_path, row, inventory_cache=cache, full=True)
+    assert len(reads) == 2
+    assets.unlink()
+    with pytest.raises(ValueError):
+        worker.verify_md(tmp_path, row, inventory_cache=cache)
+    assets.write_bytes(b'xx'); prior = path.stat()
+    path.write_bytes(b'bbbb'); os.utime(path, ns=(prior.st_atime_ns, prior.st_mtime_ns))
+    with pytest.raises(ValueError):
+        worker.verify_md(tmp_path, row, inventory_cache=cache)
+
+
 def job(engine):
     with Session(engine) as s:
         return json.loads(s.scalar(select(SyncState.cursor).where(SyncState.source==SOURCE,SyncState.resource!='scan')))
@@ -62,7 +140,7 @@ def test_unknown_term_has_no_download_fallback(setup):
         for c in s.scalars(select(Course)): c.term_name=None; c.raw_data={}
     assert make().run_once()['total']==0; downloader.assert_not_called()
 
-def test_failed_conversion_keeps_source_and_bounds_retry(setup):
+def test_failed_conversion_keeps_source_and_never_blindly_retries(setup):
     engine,root,_,downloader,make=setup; broken=Mock(side_effect=ValueError('invalid'))
     assert make(converter=broken).run_once()['failed']==1
     item=job(engine); assert (root/item['temporary_path']).is_file() and not ready_records(engine,root)
@@ -71,7 +149,9 @@ def test_failed_conversion_keeps_source_and_bounds_retry(setup):
         with Session(engine) as s,s.begin():
             state=s.scalar(select(SyncState).where(SyncState.resource==item['key'])); j=json.loads(state.cursor); j['retry_after']=0; state.cursor=json.dumps(j)
         make(converter=broken).run_once()
-    assert job(engine)['attempts']==3; make(converter=broken).run_once(); assert broken.call_count==3 and downloader.call_count==1
+    assert job(engine)['attempts']==1
+    assert job(engine)['failure_code']=='conversion_failed'
+    assert broken.call_count==downloader.call_count==1
 
 def test_restart_after_md_publication_only_cleans(setup):
     engine,root,_,downloader,make=setup; first=make(); first._cleanup=Mock(side_effect=InterruptedError)
@@ -379,6 +459,206 @@ def test_retain_original_and_protect_later_edits(setup):
     make().run_once()
     assert path.read_bytes() == b'my edits'
     downloader.assert_called_once()
+
+
+@pytest.mark.parametrize('mode', ['ok', 'auth', 'bad_hash', 'remote_changed', 'registration_changed', 'cancel', 'resume', 'invalid_path'])
+def test_registered_cloud_original_downloads_without_canvas(setup, mode):
+    from pathlib import Path
+    from sjtu_learning_assistant.cloud_storage import CloudAuthError, CloudItem
+    from sjtu_learning_assistant.dashboard_service import DashboardService
+    engine, root, settings, canvas, _ = setup
+    payload = b'cloud-only original\n'
+    path = ('Archive', 'cloud.txt')
+    expected = hashlib.sha256(payload).hexdigest()
+    with Session(engine) as session, session.begin():
+        row = session.get(CourseFile, 2)
+        row.cloud_path = 'Archive/../cloud.txt' if mode == 'invalid_path' else '/'.join(path)
+        row.cloud_backed_up_at = row.source_updated_at
+        row.cloud_size = len(payload)
+        row.download_sha256 = '0' * 64 if mode == 'bad_hash' else expected
+        row.download_status = 'cloud_only'
+    provider = Mock()
+    provider.get_info.side_effect = (
+        CloudAuthError('synthetic token must not leak') if mode == 'auth' else
+        [CloudItem(path[-1], path, False, len(payload), etag='first'),
+         CloudItem(path[-1], path, False, len(payload), etag='changed' if mode == 'remote_changed' else 'first')]
+    )
+    local = lambda: replace(settings, original_policy='local')
+    service = DashboardService(engine, archive_root=root, cloud_provider_factory=lambda: provider,
+                               local_projects_path=root.parent / 'projects.json')
+    worker = CurrentTermMarkdown(engine, local, canvas, cloud_downloader=service._download_cloud_course_original)
+
+    def stream(remote):
+        assert remote == path
+        yield payload[:3]
+        if mode == 'registration_changed':
+            with Session(engine) as session, session.begin():
+                session.get(CourseFile, 2).cloud_path = 'Archive/new.txt'
+        if mode == 'cancel':
+            worker.close()
+        yield payload[3:]
+    provider.download_stream.side_effect = stream
+    try:
+        if mode == 'resume':
+            def interrupted(*args):
+                service._download_cloud_course_original(*args)
+                raise KeyboardInterrupt()
+            worker.cloud_downloader = interrupted
+            with pytest.raises(KeyboardInterrupt):
+                worker.run_once()
+            assert job(engine)['state'] == 'downloading'
+            worker.cloud_downloader = Mock(side_effect=AssertionError('must reuse verified receipt'))
+        summary = worker.run_once()
+        item = job(engine)
+        with Session(engine) as session:
+            row = session.get(CourseFile, 2)
+            if mode in {'ok', 'resume'}:
+                assert row.download_status == 'downloaded' and row.cloud_path == '/'.join(path)
+                assert Path(row.local_path).read_bytes() == payload
+                assert item['state'] == 'complete' and (root / item['md_path']).is_file()
+                assert summary['completed'] == 1
+            else:
+                assert not row.local_path
+                if mode == 'cancel':
+                    assert summary['pending'] == 1
+                    assert not list((root / item['cache']).glob('.cloud-download-*'))
+                else:
+                    code = 'auth_required' if mode == 'auth' else 'cloud_integrity'
+                    assert summary['transfer_failures'] == {code: 1}
+                    assert 'synthetic token' not in str(summary) + str(item)
+        if mode == 'auth':
+            assert 'next_retry' not in summary
+            assert worker.run_once()['transfer_failures'] == {'auth_required': 1}
+            provider.get_info.assert_called_once()
+            provider.get_info.side_effect = None
+            provider.get_info.return_value = CloudItem(path[-1], path, False, len(payload), etag='first')
+            worker.notify(cloud_credentials_changed=True)
+            assert worker.run_once()['completed'] == 1
+            assert job(engine)['state'] == 'complete'
+        canvas.assert_not_called()
+        if mode in {'ok', 'resume', 'auth'}:
+            provider.download_stream.assert_called_once_with(path)
+        provider.move.assert_not_called()
+        provider.simple_upload.assert_not_called()
+        assert provider.close.call_count == (0 if mode == 'invalid_path' else 2 if mode == 'auth' else 1)
+    finally:
+        service.close()
+
+
+def test_cloud_auth_failure_does_not_retry_each_file_or_block_canvas(setup):
+    from sjtu_learning_assistant.cloud_storage import CloudAuthError
+    engine, _, settings, canvas, _ = setup
+    with Session(engine) as session, session.begin():
+        first = session.get(CourseFile, 2)
+        first.cloud_path, first.cloud_size, first.cloud_backed_up_at = 'Archive/one.txt', first.size, first.source_updated_at
+        for source in ('second-cloud', 'canvas-next'):
+            row = CourseFile(source_id=source, course_id=first.course_id, display_name=source+'.txt',
+                             size=first.size, is_active=True, last_seen_at=first.last_seen_at)
+            if source == 'second-cloud':
+                row.cloud_path, row.cloud_size, row.cloud_backed_up_at = 'Archive/two.txt', first.size, first.source_updated_at
+            session.add(row)
+    cloud = Mock(side_effect=CloudAuthError())
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy='local'), canvas, cloud_downloader=cloud)
+    result = worker.run_once()
+    assert result['completed'] == 1 and result['transfer_failures'] == {'auth_required': 2}
+    assert 'next_retry' not in result
+    cloud.assert_called_once()
+    canvas.assert_called_once()
+    assert canvas.call_args.args[0] == 'canvas-next'
+
+
+@pytest.mark.parametrize('reason', ['too_large', 'storage_paused'])
+def test_large_original_does_not_starve_smaller_files(setup, monkeypatch, reason):
+    engine, _, settings, downloader, _ = setup
+    with Session(engine) as session, session.begin():
+        row = session.get(CourseFile, 2)
+        session.add(CourseFile(source_id='smaller', course_id=row.course_id, display_name='smaller.txt',
+                               size=row.size, is_active=True, last_seen_at=row.last_seen_at))
+        row.size = (500 * 1024**2 + 1) if reason == 'too_large' else 8192
+    if reason == 'storage_paused':
+        monkeypatch.setattr('sjtu_learning_assistant.streaming_storage.LIMIT', 8192)
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy='local'), downloader)
+    summary = worker.run_once()
+    assert summary['completed'] == 1 and summary['transfer_failures'] == {reason: 1}
+    downloader.assert_called_once()
+    assert downloader.call_args.args[0] == 'smaller'
+    assert summary['pending'] == (1 if reason == 'storage_paused' else 0)
+
+
+@pytest.mark.parametrize('mode', ['unsupported', 'conversion_failed', 'restore_cleaned', 'recover_failed_cache'])
+def test_local_policy_preserves_original_independently_of_markdown(setup, mode):
+    from pathlib import Path
+    engine, root, settings, downloader, make = setup
+    if mode == 'unsupported':
+        with Session(engine) as session, session.begin():
+            session.get(CourseFile, 2).display_name = 'fixture.zip'
+    elif mode == 'restore_cleaned':
+        assert make().run_once()['completed'] == 1
+        previous = job(engine)['md_path']
+    elif mode == 'recover_failed_cache':
+        assert make(converter=Mock(side_effect=ValueError)).run_once()['failed'] == 1
+    broken = Mock(side_effect=ValueError) if mode in {'unsupported', 'conversion_failed'} else None
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy='local'), downloader,
+                                 converter=broken)
+    result = worker.run_once()
+    item = job(engine)
+    with Session(engine) as session:
+        row = session.get(CourseFile, 2)
+        assert row.download_status == 'downloaded'
+        assert file_fingerprint(Path(row.local_path))['sha256'] == row.download_sha256
+    assert item['cleaned'] and not (root / item['temporary_path']).exists()
+    if mode in {'unsupported', 'conversion_failed'}:
+        assert item['state'] == 'archived_only' and result['original_only'] == 1
+        assert not ready_records(engine, root)
+        assert result['unsupported' if mode == 'unsupported' else 'failed'] == 1
+        assert broken.call_count == int(mode == 'conversion_failed')
+    else:
+        assert item['state'] == 'complete' and result['completed'] == 1
+        assert ready_records(engine, root)
+        if mode == 'restore_cleaned':
+            assert item['md_path'] == previous
+    assert downloader.call_count == (2 if mode == 'restore_cleaned' else 1)
+    worker.run_once()
+    assert downloader.call_count == (2 if mode == 'restore_cleaned' else 1)
+
+
+def test_local_policy_restart_resumes_conversion_without_downloading_again(setup):
+    from pathlib import Path
+    engine, root, settings, downloader, _ = setup
+    local = lambda: replace(settings, original_policy='local')
+    worker = CurrentTermMarkdown(engine, local, downloader, converter=Mock(side_effect=InterruptedError))
+    assert worker.run_once()['pending'] == 1
+    item = job(engine)
+    assert item['state'] == 'original_ready'
+    assert Path(item['original_archive']['local_path']).is_file()
+    assert not (root / item['temporary_path']).exists()
+    assert CurrentTermMarkdown(engine, local, downloader).run_once()['completed'] == 1
+    downloader.assert_called_once()
+
+
+def test_local_policy_never_links_old_markdown_to_changed_source(setup):
+    engine, root, settings, downloader, make = setup
+    assert make().run_once()['completed'] == 1
+    old_md = root / job(engine)['md_path']
+    before = old_md.read_bytes()
+    def changed(source_id, directory, size, cancelled):
+        payload = b'x' * size
+        path = directory / 'source.bin'
+        path.write_bytes(payload)
+        return path, size, hashlib.sha256(payload).hexdigest()
+    downloader.side_effect = changed
+    worker = CurrentTermMarkdown(engine, lambda: replace(settings, original_policy='local'), downloader)
+    assert worker.run_once()['failed'] == 1
+    key = job(engine)['key']
+    with Session(engine) as session, session.begin():
+        state = session.scalar(select(SyncState).where(SyncState.resource == key))
+        cursor = json.loads(state.cursor)
+        cursor['retry_after'] = 0
+        state.cursor = json.dumps(cursor)
+    assert worker.run_once()['failed'] == 1
+    assert old_md.read_bytes() == before and not job(engine).get('original_archive')
+    assert (root / job(engine)['temporary_path']).exists()
+    assert downloader.call_count == 2
 
 
 def test_low_power_and_existing_cache_defer_network(setup, monkeypatch):

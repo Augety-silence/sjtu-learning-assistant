@@ -12,7 +12,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .ai_tasks import AITaskCancelled, AITaskError, AITaskLedger, _retry_write, task_spec_for_context
+from .chat_output_checkpoint import catalog_items, discard_in_session, discard_output_checkpoint, save_output_checkpoint, valid_checkpoint_text
 from .models import AITask, AITaskEvent, AIChatSession, AIChatMessage, AIChatMessageAttachment
+from .sensitive_config import SensitiveConfigError, SensitiveConfigVault
 
 
 class ChatSteeringInterrupt(RuntimeError):
@@ -43,6 +45,7 @@ def create_chat_task(ledger: AITaskLedger, context: dict, session_id: str, conte
                 raise AITaskError('对话不存在或已被删除。')
             if active_chat_task(session, session_id):
                 raise AITaskError('这段对话已有任务在运行，请发送补充指令或新开对话。')
+            discard_in_session(session, session_id=session_id)
             task = AITask(id=task_id, page_id=context['page_id'], capability_id=spec['task_id'],
                           status='queued', model=model, context=context,
                           input_token_budget=spec['max_input_tokens'], output_token_budget=spec['max_output_tokens'],
@@ -69,9 +72,14 @@ def create_chat_task(ledger: AITaskLedger, context: dict, session_id: str, conte
 
 
 class ChatSteeringControl:
-    def __init__(self, ledger: AITaskLedger, task_id: str, session_id: str, initial_message_id: int):
+    def __init__(self, ledger: AITaskLedger, task_id: str, session_id: str, initial_message_id: int,
+                 *, output_resume: dict[str, Any] | None = None):
         self.ledger, self.task_id, self.session_id = ledger, task_id, session_id
         self.initial_message_id = initial_message_id
+        self.output_resume = output_resume
+        self._catalog = (output_resume or {}).get('evidence')
+        self._output_checkpoint = None
+        self._output_checkpoint_disabled = False
         self._lock = threading.RLock()
         self._pending: list[dict[str, Any]] = []
         self._sealed = False
@@ -84,7 +92,57 @@ class ChatSteeringControl:
         with self._lock:
             if self._sealed:
                 raise AITaskError('当前任务已结束，补充未发送；请重新发送或新开对话。')
+            if self.output_resume is not None:
+                raise AITaskError('当前正恢复纯文本回复，补充未发送；请等待结束后重新发送。')
             yield
+
+    def configure_output_checkpoint(self, *, execution_id: str, model: str, depth: str,
+                                    vault: SensitiveConfigVault) -> None:
+        self._output_checkpoint = (execution_id, model, depth, vault)
+
+    def commit_course_catalog(self, runs, payload):
+        """Commit one verified local projection; never trust a trace summary alone."""
+        with self._lock:
+            if (self._output_checkpoint is None or self._output_checkpoint_disabled or self._sealed
+                    or self._pending or self._cancelled.is_set()):
+                return None
+            execution_id, model, depth, vault = self._output_checkpoint
+            items = catalog_items(runs, payload)
+            try:
+                safe = items is not None and vault.safe(self.session_id, items) == items
+            except SensitiveConfigError:
+                safe = False
+            if not safe:
+                self.clear_output_checkpoint()
+                return None
+            self._catalog = save_output_checkpoint(self.ledger, self.task_id, self.session_id, self.initial_message_id,
+                execution_id, model, depth, '', 0, catalog_result=items)
+            return deepcopy(self._catalog)
+
+    def save_output_checkpoint(self, text: str, *, continuations: int) -> None:
+        with self._lock:
+            if self._output_checkpoint is None or self._output_checkpoint_disabled or self._sealed or self._cancelled.is_set():
+                return
+            execution_id, model, depth, vault = self._output_checkpoint
+            try:
+                safe = ((self._catalog is not None and text == '') or valid_checkpoint_text(text)) and vault.safe(self.session_id, text) == text
+            except SensitiveConfigError:
+                safe = False
+            if not safe or self._pending:
+                self.clear_output_checkpoint()
+                return
+            checked = save_output_checkpoint(self.ledger, self.task_id, self.session_id, self.initial_message_id,
+                execution_id, model, depth, text, continuations, evidence=self._catalog)
+            if self._catalog is not None and checked != self._catalog:
+                raise AITaskError('本地课程证据已变化或不可用，未继续生成。')
+
+    def clear_output_checkpoint(self) -> None:
+        with self._lock:
+            if self._output_checkpoint_disabled:
+                return
+            self._output_checkpoint_disabled = True
+            if self._output_checkpoint is not None:
+                discard_output_checkpoint(self.ledger, self.task_id, self._output_checkpoint[0])
 
     def attach_registry(self, registry) -> None:
         self._registry = registry

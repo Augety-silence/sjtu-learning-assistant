@@ -426,7 +426,10 @@ class DesktopBridgeTests(unittest.TestCase):
 
     def test_backup_token_actions_use_keychain_without_echoing_secret(self):
         keyring = FakeKeyring()
-        bridge = DesktopBridge(FakeService())
+        service = FakeService()
+        notifications = []
+        service.notify_cloud_credentials_saved = lambda: notifications.append('saved')
+        bridge = DesktopBridge(service)
 
         def save(value):
             save_cloud_user_token(value, keyring_module=keyring)
@@ -457,6 +460,7 @@ class DesktopBridgeTests(unittest.TestCase):
             self.assertEqual(deleted, deleted_again)
             self.assertEqual({}, keyring.values)
             self.assertEqual(2, delete_mock.call_count)
+            self.assertEqual(['saved'], notifications)
             self.assertEqual(
                 "operation_failed",
                 bridge.invoke("backup_token_delete", {"token": secret})["error"]["code"],
@@ -913,8 +917,13 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
         self.assertIn('p._eventHandlers["handler123"]', script)
 
     def _run_windows_frontend_fixture(self, invalid_resources=False, backend_error=None, settings_error=None, service_error=None):
+        from contextlib import nullcontext
+        from sjtu_learning_assistant.campus_web_automation import CampusWebBroker
         from sjtu_learning_assistant.frontend_startup import FrontendResourceError
 
+        # 冲突用例提供自己的错误；其他启动用例不启动实际本机 IPC。
+        broker_start = (nullcontext() if isinstance(CampusWebBroker.start, Mock) else
+                        patch.object(CampusWebBroker, 'start', return_value=Mock()))
         order = list()
         engine = Mock()
         engine.dialect.name = "postgresql"
@@ -950,6 +959,7 @@ class DesktopStartupLifecycleTests(unittest.TestCase):
             patch("desktop_app.BackupManager", return_value=backup_manager),
             patch("desktop_app.DiagnosticBundleService"),
             patch("desktop_app.DesktopBridge"),
+            broker_start,
             patch("desktop_app.TimetableService"),
             patch("desktop_app.DesktopScheduler", return_value=scheduler),
             patch("desktop_app.WindowsFrontendLoader", return_value=loader) as loader_factory,

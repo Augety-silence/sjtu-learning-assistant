@@ -124,6 +124,7 @@ export interface AIAgentLiveStatus {
     | "model_call"
     | "retrying"
     | "continuing"
+    | "long_thread"
     | "recovering"
     | "waiting_confirmation"
     | "output_loop_blocked";
@@ -131,6 +132,7 @@ export interface AIAgentLiveStatus {
   part?: number;
   max_parts?: number;
   step?: number;
+  step_limit?: number;
   attempt?: number;
   max_attempts?: number;
   reason?: string;
@@ -330,13 +332,28 @@ export type CampusOperationReceipt =
   | SurveyOperationReceipt
   | LibraryOperationReceipt;
 
+export interface ResumableOutputUsage {
+  output_limit: number;
+  output_charged: number;
+  output_pending_reserved: number | null;
+  output_remaining: number;
+  input_reported: number;
+  input_estimate: number | null;
+  input_estimate_basis: string;
+}
+
 export interface AIChatSession extends AIChatSessionSummary {
+  resumable_output_usage?: ResumableOutputUsage | null;
+  resumable_output_mode?: "plain_text" | "verified_read_only" | null;
   operation_receipts?: CampusOperationReceipt[];
+  resumable_output_task_id?: string | null;
+  resumable_output_revision?: string | null;
   active_task?: {
     id: string;
     status: "queued" | "running";
     user_message_id: string;
     cancel_requested: boolean;
+    after_sequence?: number;
   } | null;
   messages: AIChatMessage[];
   traces: AIAgentTrace[];
@@ -854,8 +871,25 @@ export interface MarkdownProgressGroup {
   };
 }
 
+export interface MaterialSyncState {
+  id: string;
+  name: string;
+  original_status: "local" | "cached" | "cloud" | "available" | "unverified";
+  md_status:
+    | "ready"
+    | "pending"
+    | "blocked"
+    | "failed"
+    | "unsupported"
+    | "unverified";
+  failure_code: string | null;
+  wake_on: string[];
+}
+
 export interface MarkdownSyncProgressState {
   current_term_md?: {
+    material_states?: MaterialSyncState[];
+    material_states_total?: number;
     enabled: boolean;
     scope?: string;
     original_policy?: "knowledge" | "cloud" | "local";
@@ -866,6 +900,7 @@ export interface MarkdownSyncProgressState {
     completed: number;
     pending: number;
     failed: number;
+    original_only?: number;
     current_file?: string | null;
   } | null;
   recoveries?: CourseSyncIssue[];

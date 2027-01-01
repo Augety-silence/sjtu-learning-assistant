@@ -42,6 +42,38 @@ class CourseMarkdownSyncTests(unittest.TestCase):
         self.worker.run_once()
         self.assertEqual([], self.worker.status()["issue_items"])
 
+    def test_stale_deleted_mirror_pause_auto_recovers_when_mirror_is_restored(self):
+        self.worker.run_once()
+        marker = self.target / '99_System/Course-Sync.json'
+        state = json.loads(marker.read_text(encoding='utf-8'))
+        relative = self.path.relative_to(self.source).as_posix()
+        item = state['items'][relative]
+        item.update(status='failed', error='对应 MD 已被删除，自动更新暂停。',
+                    auto_paused=True, attempts=14, auto_execute_attempts=13,
+                    auto_execute_version='auto-execute-errors-20261226-v1')
+        marker.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+        worker = CourseMarkdownSync(lambda: self.settings, lambda: self.paths, self.runner,
+                                    today=lambda: self.day, now_provider=lambda: self.now,
+                                    auto_execute_errors=True)
+        self.addCleanup(worker.close)
+        worker.run_once()
+        final = json.loads(marker.read_text(encoding='utf-8'))['items'][relative]
+        self.assertEqual('completed', final.get('status'))
+        self.assertFalse(final.get('auto_paused'))
+        self.assertEqual(0, worker.status()['failed'])
+        mirror = self.target / 'Courses' / (relative + '.md')
+        original = mirror.read_bytes()
+        mirror.unlink()
+        self.runner.reset_mock()
+        for _ in range(2):
+            worker.run_once()
+            self.assertEqual('failed', json.loads(marker.read_text(encoding='utf-8'))['items'][relative]['status'])
+            self.assertFalse(mirror.exists())
+        self.runner.assert_not_called()
+        mirror.write_bytes(original)
+        worker.run_once()
+        self.assertEqual('completed', json.loads(marker.read_text(encoding='utf-8'))['items'][relative]['status'])
+
     def test_changed_mirror_recovers_wiki_before_following_model_tasks(self):
         observed = []
         self.worker.max_documents_per_cycle = 1
