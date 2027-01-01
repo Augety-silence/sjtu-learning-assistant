@@ -196,4 +196,31 @@ describe("Codex minimalist high-efficiency white UI tokens & compatibility", () 
       ".submission-forms button:not(.v2-button-default):not(.primary):hover:not(:disabled)",
     );
   });
+
+  it("de-boxes nested task progress borders into minimalist timeline and borderless sections", () => {
+    const ui2 = readRel("src/ui-2.css");
+    expect(ui2).toContain(
+      ".ai-turn-trace-detail{border:0;border-left:1.5px solid var(--v2-line);",
+    );
+    expect(ui2).toContain(".ai-tool-run,.ai-tool-group{border:0;");
+    expect(ui2).toContain(".ai-resume-notice {");
+    expect(ui2).toContain(".ai-scroll-bottom {");
+
+    const features = readRel("src/v2/features.css");
+    expect(features).toContain(".knowledge-backup-section{padding:0}");
+    expect(features).toContain(
+      ".markdown-progress-row:first-of-type{border-top:0;",
+    );
+
+    const backupPanel = readRel("src/components/KnowledgeCloudBackupPanel.tsx");
+    expect(backupPanel).not.toContain('className="backup-status-card"');
+    expect(backupPanel).not.toContain(
+      "rounded-lg border border-[color:var(--v2-line)]",
+    );
+
+    const monitor = readRel("src/components/campus-facility-monitor.css");
+    expect(monitor).toContain(
+      ".campus-monitor-tasks article{padding:14px 16px;border:0;",
+    );
+  });
 });

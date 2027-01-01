@@ -1,13 +1,20 @@
+import "katex/dist/katex.min.css";
+import { Check, Copy } from "lucide-react";
 import {
   Children,
   Component,
   isValidElement,
   memo,
   type ReactNode,
+  useEffect,
+  useRef,
+  useState,
 } from "react";
-import ReactMarkdown from "react-markdown";
-import rehypeSanitize from "rehype-sanitize";
+import ReactMarkdown, { type Options } from "react-markdown";
+import rehypeKatex from "rehype-katex";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { remarkExecutionStrong } from "@/lib/executionMarkdown";
 import { parseMessageLink } from "@/lib/messageLink";
 import { rehypeStreamFade, type useStreamFade } from "@/lib/streamReveal";
@@ -29,8 +36,30 @@ export function safeRemarkPlugins() {
     return [];
   }
 }
-const remarkPlugins = safeRemarkPlugins();
-const executionPlugins = [...remarkPlugins, remarkExecutionStrong];
+const remarkPlugins: NonNullable<Options["remarkPlugins"]> = [
+  ...safeRemarkPlugins(),
+  remarkMath,
+];
+const executionPlugins: NonNullable<Options["remarkPlugins"]> = [
+  ...safeRemarkPlugins(),
+  remarkExecutionStrong,
+];
+const mathSanitizeSchema = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [
+      ...(defaultSchema.attributes?.code ?? []),
+      ["className", /^language-[\w-]+$/, "math-inline", "math-display"],
+    ],
+  },
+};
+const katexOptions = {
+  trust: false,
+  throwOnError: false,
+  maxExpand: 1000,
+  maxSize: 10,
+};
 
 // 不把超长正文、密集代码行或极深引用反复送入递归解析器；原文始终可读。
 export function shouldUseMarkdownSource(content: string) {
@@ -80,24 +109,77 @@ class MarkdownBoundary extends Component<
   }
 }
 
-function NumberedCodeBlock({ children }: { children?: ReactNode }) {
+function extractCodeBlock(children?: ReactNode) {
   const child = Children.count(children) === 1 ? Children.only(children) : null;
   if (!isValidElement<{ children?: ReactNode; className?: string }>(child))
-    return <pre>{children}</pre>;
+    return null;
+  const className = child.props.className ?? "";
+  const match = className.match(/\blanguage-([\w+#.-]+)\b/);
+  const language = match?.[1] ?? "";
   const source = String(child.props.children ?? "").replace(/\n$/, "");
+  return { child, className, language, source };
+}
+
+function CodeBlock({
+  children,
+  showLineNumbers,
+}: {
+  children?: ReactNode;
+  showLineNumbers: boolean;
+}) {
+  const info = extractCodeBlock(children);
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  if (!info) return <pre>{children}</pre>;
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(info.source);
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 1600);
+    } catch {
+      setCopied(false);
+    }
+  };
   return (
-    <pre className="ai-code-with-lines">
-      <code className={child.props.className}>
-        {source.split("\n").map((line, index) => (
-          <span className="ai-code-line" key={`${index}-${line}`}>
-            <span className="ai-code-line-number" aria-hidden="true">
-              {index + 1}
-            </span>
-            <span>{line || " "}</span>
-          </span>
-        ))}
-      </code>
-    </pre>
+    <div className="ai-code-block">
+      <div className="ai-code-toolbar">
+        <span>{info.language || "代码"}</span>
+        <button
+          type="button"
+          aria-label={copied ? "已复制代码" : "复制代码"}
+          onClick={() => void handleCopy()}
+        >
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          <span>{copied ? "已复制" : "复制"}</span>
+        </button>
+      </div>
+      {showLineNumbers ? (
+        <pre className="ai-code-with-lines">
+          <code className={info.className}>
+            {info.source.split("\n").map((line, index) => (
+              <span className="ai-code-line" key={`${index}-${line}`}>
+                <span className="ai-code-line-number" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <span>{line || " "}</span>
+              </span>
+            ))}
+          </code>
+        </pre>
+      ) : (
+        <pre>{info.child}</pre>
+      )}
+    </div>
   );
 }
 
@@ -124,13 +206,25 @@ export const MessageMarkdown = memo(function MessageMarkdown({
         />
       </div>
     );
+  const rehypePlugins: NonNullable<Options["rehypePlugins"]> = execution
+    ? fade
+      ? [rehypeSanitize, [rehypeStreamFade, fade]]
+      : [rehypeSanitize]
+    : fade
+      ? [
+          [rehypeSanitize, mathSanitizeSchema],
+          [rehypeStreamFade, fade],
+          [rehypeKatex, katexOptions],
+        ]
+      : [
+          [rehypeSanitize, mathSanitizeSchema],
+          [rehypeKatex, katexOptions],
+        ];
   const markdown = (
     <MarkdownBoundary content={content}>
       <ReactMarkdown
         remarkPlugins={execution ? executionPlugins : remarkPlugins}
-        rehypePlugins={
-          fade ? [rehypeSanitize, [rehypeStreamFade, fade]] : [rehypeSanitize]
-        }
+        rehypePlugins={rehypePlugins}
         urlTransform={safeMarkdownUrl}
         components={{
           a: ({ node: _node, ...props }) =>
@@ -165,13 +259,11 @@ export const MessageMarkdown = memo(function MessageMarkdown({
               <table {...props} />
             </div>
           ),
-          ...(showCodeLineNumbers
-            ? {
-                pre: ({ node: _node, children }) => (
-                  <NumberedCodeBlock>{children}</NumberedCodeBlock>
-                ),
-              }
-            : {}),
+          pre: ({ node: _node, children }) => (
+            <CodeBlock showLineNumbers={showCodeLineNumbers}>
+              {children}
+            </CodeBlock>
+          ),
         }}
       >
         {content}

@@ -176,7 +176,7 @@ export function AIComposerFooter({
           {retry}
         </div>
       )}
-      <p className="ai-chat-notice">{length}/4000 字</p>
+      {length >= 2800 && <p className="ai-chat-notice">{length}/4000 字</p>}
     </div>
   );
 }

@@ -1,4 +1,9 @@
-import { ArrowUp, PanelLeftOpen, PanelRightOpen } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  PanelLeftOpen,
+  PanelRightOpen,
+} from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -155,7 +160,7 @@ function ResumeDetails({ session }: { session: AIChatSession }) {
       ? String(value)
       : "未知";
   return (
-    <div aria-label="本次续写的范围和用量">
+    <div className="ai-resume-details" aria-label="本次续写的范围和用量">
       {session.resumable_output_mode === "plain_text" ? (
         <p>安全范围：仅继续生成纯文本回答，不执行工具或外部操作。</p>
       ) : session.resumable_output_mode === "verified_read_only" ? (
@@ -359,6 +364,7 @@ export function AIChatView({
   const activityToggleRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const lastThreadScrollTopRef = useRef(0);
   const pendingComposerFocusRef = useRef(false);
   const restoredFailedRequestIdsRef = useRef(new Set<string>());
@@ -1056,6 +1062,7 @@ export function AIChatView({
       }
       setMotionMessageIds([]);
       stickToBottomRef.current = true;
+      setShowScrollBottom(false);
       activeSessionIdRef.current = session.id;
       setActive(snapshot);
       const remembered = composerBySessionRef.current.get(session.id);
@@ -2685,41 +2692,49 @@ export function AIChatView({
           </header>
 
           {active && continuationTaskId && revision && (
-            <section className="ai-result-notice" aria-label="续写原回答">
-              <strong>可继续</strong>
-              <p>上一次回答中断，可以从原任务继续。</p>
+            <section
+              className="ai-result-notice ai-resume-notice"
+              aria-label="续写原回答"
+            >
+              <div className="ai-resume-notice-head">
+                <div className="ai-resume-notice-title">
+                  <strong className="ai-resume-badge">可继续</strong>
+                  <p>上一次回答中断，可以从原任务继续。</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  className="ai-resume-cta"
+                  onClick={() => {
+                    if (
+                      activeSessionIdRef.current !== active.id ||
+                      sessionTasks.tasks.current.has(active.id)
+                    )
+                      return;
+                    setError(null);
+                    void runSubmission(
+                      {
+                        sessionId: active.id,
+                        // The backend owns the original message; do not guess
+                        // which message belongs to the task from chat history.
+                        text: "",
+                        optimisticId: `output-user-${continuationTaskId}`,
+                        attachments: [],
+                        model: active.model as AIModel,
+                        depth: active.thinking_depth,
+                        presetId: active.preset_id,
+                      },
+                      continuationTaskId,
+                      { revision },
+                    );
+                    focusIfPresent(textareaRef.current);
+                  }}
+                >
+                  继续回答
+                </Button>
+              </div>
               <ResumeDetails session={active} />
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                onClick={() => {
-                  if (
-                    activeSessionIdRef.current !== active.id ||
-                    sessionTasks.tasks.current.has(active.id)
-                  )
-                    return;
-                  setError(null);
-                  void runSubmission(
-                    {
-                      sessionId: active.id,
-                      // The backend owns the original message; do not guess
-                      // which message belongs to the task from chat history.
-                      text: "",
-                      optimisticId: `output-user-${continuationTaskId}`,
-                      attachments: [],
-                      model: active.model as AIModel,
-                      depth: active.thinking_depth,
-                      presetId: active.preset_id,
-                    },
-                    continuationTaskId,
-                    { revision },
-                  );
-                  focusIfPresent(textareaRef.current);
-                }}
-              >
-                继续回答
-              </Button>
             </section>
           )}
 
@@ -2744,12 +2759,19 @@ export function AIChatView({
             aria-live="polite"
             onScroll={(event) => {
               const thread = event.currentTarget;
-              const nearBottom =
-                thread.scrollHeight - thread.scrollTop - thread.clientHeight <
-                48;
-              if (nearBottom) stickToBottomRef.current = true;
-              else if (thread.scrollTop < lastThreadScrollTopRef.current - 2)
+              const distanceFromBottom =
+                thread.scrollHeight - thread.scrollTop - thread.clientHeight;
+              const nearBottom = distanceFromBottom < 48;
+              if (nearBottom) {
+                stickToBottomRef.current = true;
+                setShowScrollBottom(false);
+              } else if (
+                thread.scrollTop <
+                lastThreadScrollTopRef.current - 2
+              ) {
                 stickToBottomRef.current = false;
+                if (distanceFromBottom > 160) setShowScrollBottom(true);
+              }
               lastThreadScrollTopRef.current = thread.scrollTop;
             }}
           >
@@ -2977,6 +2999,27 @@ export function AIChatView({
               </div>
             )}
           </ContentReveal>
+
+          {hasMessages && showScrollBottom && (
+            <div className="ai-scroll-bottom-wrap">
+              <button
+                type="button"
+                className="ai-scroll-bottom"
+                aria-label="回到最新消息"
+                onClick={() => {
+                  stickToBottomRef.current = true;
+                  setShowScrollBottom(false);
+                  endRef.current?.scrollIntoView?.({
+                    behavior: shouldReduceMotion ? "auto" : "smooth",
+                    block: "end",
+                  });
+                }}
+              >
+                <ArrowDown aria-hidden="true" />
+                <span>回到最新</span>
+              </button>
+            </div>
+          )}
 
           <AIChatComposer
             sessionId={active?.id}

@@ -3,7 +3,7 @@
 .sync-floating-menu .v2-sync { max-height: none; overflow: visible; }
 .sync-floating-menu .markdown-progress-host.is-embedded .markdown-progress-window {
   max-height: none; overflow: visible; width: 100%; border: 0; border-radius: 0;
-  box-shadow: none; padding: 16px 0 0; border-top: 1px solid var(--v2-line);
+  box-shadow: none; padding: 14px 0 0; border-top: 1px solid var(--v2-line-subtle);
 }
 .sync-floating-menu .markdown-progress-row { margin-top: 0; }
 .video-list-loading {

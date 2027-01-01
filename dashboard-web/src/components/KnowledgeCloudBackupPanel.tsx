@@ -121,7 +121,7 @@ function BackupResultSummary({
   result: KnowledgeCloudBackupJobResult;
 }) {
   return (
-    <div className="mt-3 rounded-lg border border-[color:var(--v2-line)] bg-[color:var(--v2-soft)] p-3 text-xs">
+    <div className="mt-3 rounded-lg bg-[color:var(--v2-surface-subtle)] p-3.5 text-xs">
       <div className="flex items-center gap-2 font-medium text-[color:var(--status-success)]">
         <CheckCircle2 size={15} aria-hidden="true" />
         <span>知识库已备份至交大云盘</span>
@@ -162,7 +162,7 @@ function RestoreResultSummary({
   result: KnowledgeCloudRestoreJobResult;
 }) {
   return (
-    <div className="mt-3 rounded-lg border border-[color:var(--v2-line)] bg-[color:var(--v2-soft)] p-3 text-xs">
+    <div className="mt-3 rounded-lg bg-[color:var(--v2-surface-subtle)] p-3.5 text-xs">
       <div className="flex items-center gap-2 font-medium text-[color:var(--status-success)]">
         <CheckCircle2 size={15} aria-hidden="true" />
         <span>知识库已安全恢复到本地</span>
@@ -198,7 +198,7 @@ function RestoreResultSummary({
         <span>完成于：{formatDateTime(result.finished_at)}</span>
       </div>
       {result.conflict_backup_relpath && (
-        <p className="mt-2 rounded border border-[color:var(--v2-line)] bg-[color:var(--v2-bg)] px-2.5 py-1.5 text-[color:var(--v2-ink)]">
+        <p className="mt-2 rounded-md bg-[color:var(--v2-soft)] px-2.5 py-1.5 text-[color:var(--v2-ink)]">
           冲突文件已在覆盖前备份至：
           <code className="ml-1 font-mono">
             {safeText(result.conflict_backup_relpath)}
@@ -377,11 +377,11 @@ export function KnowledgeCloudBackupPanel() {
 
   return (
     <section
-      className="knowledge-config space-y-4"
+      className="knowledge-config space-y-5"
       aria-label="知识库云盘备份与恢复"
       aria-busy={refreshing || startingAction !== null}
     >
-      <div className="backup-status-card">
+      <div className="knowledge-backup-section">
         <div className="backup-status-heading">
           <div role="status" aria-live="polite">
             <span
@@ -448,7 +448,7 @@ export function KnowledgeCloudBackupPanel() {
           </p>
         )}
 
-        <div className="mt-4 rounded-lg border border-[color:var(--v2-line)] bg-[color:var(--v2-soft)] p-3">
+        <div className="mt-4 rounded-lg bg-[color:var(--v2-surface-subtle)] p-3.5">
           <div className="flex items-center gap-2 text-xs font-medium">
             <HardDrive size={15} aria-hidden="true" />
             <span>本地知识库概览（{status.local_root_name}）</span>
@@ -503,7 +503,7 @@ export function KnowledgeCloudBackupPanel() {
         </div>
       </div>
 
-      <div className="backup-status-card">
+      <div className="knowledge-backup-section">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-semibold">
@@ -552,7 +552,7 @@ export function KnowledgeCloudBackupPanel() {
           )}
       </div>
 
-      <div className="backup-status-card">
+      <div className="knowledge-backup-section">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-semibold">
@@ -604,12 +604,12 @@ export function KnowledgeCloudBackupPanel() {
               </select>
             </label>
           ) : (
-            <p className="rounded-lg border border-[color:var(--v2-line)] bg-[color:var(--v2-soft)] px-3 py-2 text-[color:var(--v2-muted)]">
+            <p className="rounded-lg bg-[color:var(--v2-surface-subtle)] px-3 py-2 text-[color:var(--v2-muted)]">
               云盘“{status.remote_folder}”文件夹中暂无知识库备份。
             </p>
           )}
 
-          <p className="flex items-start gap-2 rounded-lg border border-[color:var(--v2-line)] bg-[color:var(--v2-soft)] px-3 py-2 text-[color:var(--v2-muted)]">
+          <p className="flex items-start gap-2 rounded-lg bg-[color:var(--v2-surface-subtle)] px-3 py-2 text-[color:var(--v2-muted)]">
             <ShieldCheck
               size={15}
               aria-hidden="true"

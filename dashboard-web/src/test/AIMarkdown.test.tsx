@@ -145,4 +145,32 @@ describe("消息格式化的隔离与原文保留", () => {
     ).toContain("const x = 1;");
     expect(container.querySelector("summary")).toBeNull();
   });
+
+  it("支持 KaTeX 数学公式渲染且保持脚本清洗安全", () => {
+    const { container } = render(
+      <MessageMarkdown
+        content={
+          "行内公式 $E = mc^2$ 与块级公式：\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$\n\n<script>alert(1)</script>"
+        }
+      />,
+    );
+    expect(container.querySelector(".katex")).not.toBeNull();
+    expect(container.querySelector(".katex-display")).not.toBeNull();
+    expect(container.querySelector("script")).toBeNull();
+  });
+
+  it("代码块展示语言标签与一键复制按钮", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const { container } = render(
+      <MessageMarkdown content={"```python\nprint('hello')\n```"} />,
+    );
+    expect(container.querySelector(".ai-code-block")).not.toBeNull();
+    expect(screen.getByText("python")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "复制代码" }));
+    expect(writeText).toHaveBeenCalledWith("print('hello')");
+  });
 });
