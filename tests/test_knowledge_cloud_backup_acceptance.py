@@ -505,6 +505,100 @@ class KnowledgeCloudBackupAcceptanceTests(unittest.TestCase):
         self.assertEqual("completed", by_course["操作系统"]["status"])
         self.assertEqual("pending", by_course["机器学习"]["status"])
 
+    def test_cross_device_restored_wiki_remains_readable_when_other_device_sources_absent(self) -> None:
+        """Restored Wiki built with cross-device sources (e.g. transcripts/current-term-md) stays readable,
+        while tampered pages or modified local sources are still rejected."""
+        archive_a, engine_a, _store_a, _svc_a, bridge_a = self._create_device("device_a_xsrc")
+        seeded = self._seed_device_a(archive_a, engine_a)
+        km_a = archive_a / "Knowledge Markdown"
+
+        # Simulate Device A having a Wiki publication referencing an extra source (e.g. transcript on Device A)
+        wiki_path = km_a / "99_System/Course-Wiki.json"
+        wiki_state = json.loads(wiki_path.read_text(encoding="utf-8"))
+        # Pick the fall course record (数据库原理)
+        fall_cid = next(
+            cid for cid, rec in wiki_state["courses"].items()
+            if any("数据库原理" in p.get("relative_path", "") for p in rec.get("pages", []))
+        )
+        rec = wiki_state["courses"][fall_cid]
+        extra_sid = "a" * 32
+        extra_sha = "b" * 64
+        rec["source_ids"] = sorted(set(rec["source_ids"]) | {extra_sid})
+        for page in rec["pages"]:
+            page["source_ids"] = sorted(set(page["source_ids"]) | {extra_sid})
+        # Update review.json on Device A to include the extra approved source
+        rev_path = km_a / Path(rec["pages"][0]["relative_path"]).parent / "review.json"
+        rev_data = json.loads(rev_path.read_text(encoding="utf-8"))
+        rev_data["sources"].append({"id": extra_sid, "sha256": extra_sha})
+        rev_data["review"]["covered_documents"] = sorted(rec["source_ids"])
+        rev_path.write_text(json.dumps(rev_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        wiki_path.write_text(json.dumps(wiki_state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        self.assertTrue(bridge_a.invoke("knowledge_cloud_backup_start", {})["ok"])
+        self.assertEqual("completed", _poll_bridge_job(bridge_a, "backup")["status"])
+
+        # Restore onto Device B (which does NOT have extra_sid in its local catalog)
+        archive_b, engine_b, _store_b, _svc_b, bridge_b = self._create_device("device_b_xsrc")
+        self.assertTrue(bridge_b.invoke("knowledge_cloud_restore_start", {})["ok"])
+        self.assertEqual("completed", _poll_bridge_job(bridge_b, "restore")["status"])
+
+        km_b = archive_b / "Knowledge Markdown"
+        restored_wiki_json = json.loads((km_b / "99_System/Course-Wiki.json").read_text(encoding="utf-8"))
+        self.assertTrue(restored_wiki_json["courses"][fall_cid]["restored_from_cloud"])
+
+        # Verify restored Wiki is readable via DesktopBridge and CourseWiki domain API
+        wiki_res = bridge_b.invoke("compiled_knowledge_wiki", {"scope": "current_term", "include_topics": "all"})
+        self.assertTrue(wiki_res["ok"], wiki_res)
+        self.assertEqual(1, wiki_res["data"]["count"])
+        course_item = wiki_res["data"]["items"][0]
+        self.assertEqual("数据库原理", course_item["course"])
+        self.assertEqual("partial", course_item["status"])
+        self.assertEqual("", course_item["fallback_reason"])
+        self.assertEqual(2, course_item["published_count"])
+        self.assertIsNotNone(course_item["page_id"])
+        self.assertGreaterEqual(course_item["total_topics"], 1)
+
+        page_res = bridge_b.invoke("compiled_knowledge_wiki", {"page_id": course_item["page_id"]})
+        self.assertTrue(page_res["ok"], page_res)
+        self.assertIn("事务隔离级别", page_res["data"]["text"])
+
+        # Verify legacy v2.1.8 restore (without restored_from_cloud on Course-Wiki.json) also works via Course-Sync metadata
+        restored_wiki_json["courses"][fall_cid].pop("restored_from_cloud", None)
+        (km_b / "99_System/Course-Wiki.json").write_text(
+            json.dumps(restored_wiki_json, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        legacy_res = bridge_b.invoke("compiled_knowledge_wiki", {"scope": "current_term"})
+        self.assertTrue(legacy_res["ok"], legacy_res)
+        self.assertEqual("partial", legacy_res["data"]["items"][0]["status"])
+
+        # Edge case 1: modifying a local overlapping source MUST still mark Wiki stale
+        local_md = km_b / "Courses" / (seeded["rel_fall"] + ".md")
+        original_md = local_md.read_text(encoding="utf-8")
+        local_md.write_text(original_md + "\n\n新增修改内容。", encoding="utf-8")
+        stale_res = bridge_b.invoke("compiled_knowledge_wiki", {"scope": "current_term"})
+        self.assertTrue(stale_res["ok"], stale_res)
+        self.assertEqual("pending", stale_res["data"]["items"][0]["status"])
+        self.assertEqual("wiki_stale", stale_res["data"]["items"][0]["fallback_reason"])
+        local_md.write_text(original_md, encoding="utf-8")
+
+        # Edge case 2: tampering a restored Wiki page on disk MUST reject publication
+        wiki_page_path = km_b / restored_wiki_json["courses"][fall_cid]["pages"][0]["relative_path"]
+        original_page = wiki_page_path.read_text(encoding="utf-8")
+        wiki_page_path.write_text(original_page + "\ntampered", encoding="utf-8")
+        tampered_res = bridge_b.invoke("compiled_knowledge_wiki", {"scope": "current_term"})
+        self.assertTrue(tampered_res["ok"], tampered_res)
+        self.assertEqual("pending", tampered_res["data"]["items"][0]["status"])
+        self.assertIsNone(tampered_res["data"]["items"][0]["page_id"])
+        wiki_page_path.write_text(original_page, encoding="utf-8")
+
+        # Edge case 3: missing review.json MUST reject publication
+        rev_b = km_b / Path(restored_wiki_json["courses"][fall_cid]["pages"][0]["relative_path"]).parent / "review.json"
+        rev_b.unlink()
+        unreviewed_res = bridge_b.invoke("compiled_knowledge_wiki", {"scope": "current_term"})
+        self.assertTrue(unreviewed_res["ok"], unreviewed_res)
+        self.assertEqual("pending", unreviewed_res["data"]["items"][0]["status"])
+        self.assertIsNone(unreviewed_res["data"]["items"][0]["page_id"])
+
     def test_bridge_surfaces_redacted_errors_when_cloud_auth_fails(self) -> None:
         _archive, _engine, _store, _svc, bridge = self._create_device("device_auth_err")
         self.cloud.auth_error = CloudAuthError("UserToken=/Users/alice/secret-token expired")

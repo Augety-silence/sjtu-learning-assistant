@@ -88,6 +88,19 @@ const typeLabels: Record<string, string> = {
   external_tool: "外部工具",
   none: "无在线提交",
 };
+function isLongAssignmentDescription(html: string): boolean {
+  const plain = html
+    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+  if (plain.length > 240) return true;
+  const nonEmptyLines = plain
+    .split(/\n+/)
+    .filter((line) => line.trim().length > 0);
+  return nonEmptyLines.length >= 5;
+}
 type AssignmentTone = "danger" | "warning" | "success" | "info" | "neutral";
 type AssignmentStatusMeta = {
   label: string;
@@ -913,6 +926,9 @@ export function AssignmentsView({
                             kind="html"
                             title="作业要求"
                             content={selected.description}
+                            searchable={isLongAssignmentDescription(
+                              selected.description,
+                            )}
                           />
                         </div>
                       </section>
@@ -942,13 +958,13 @@ export function AssignmentsView({
                         aria-labelledby="assignment-submit-title"
                       >
                         <div className="assignment-submit-heading">
-                          <div>
+                          <div className="assignment-submit-title-row">
+                            <ShieldCheck aria-hidden="true" size={16} />
                             <h4 id="assignment-submit-title">在 App 内提交</h4>
-                            <p>
-                              提交前会再次确认；成功后立即向 Canvas 回读状态。
-                            </p>
                           </div>
-                          <ShieldCheck aria-hidden="true" />
+                          <p>
+                            提交前会再次确认；成功后立即向 Canvas 回读状态。
+                          </p>
                         </div>
                         <div className="submission-forms">
                           {hasType("online_text_entry") && (

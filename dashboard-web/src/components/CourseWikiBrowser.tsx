@@ -571,6 +571,15 @@ export function CourseWikiBrowser({
           <nav className="wiki-course-overviews" aria-label="课程概览">
             {visibleCourses.filter(readable).map((course) => {
               const tone = courseCover(course.course);
+              const coverageText =
+                course.published_count > course.document_count
+                  ? `${course.published_count} 份`
+                  : `${course.published_count}/${course.document_count}`;
+              const coveragePercent = Math.min(
+                100,
+                (100 * course.published_count) /
+                  Math.max(1, course.document_count),
+              );
               return (
                 <button
                   key={course.id}
@@ -578,20 +587,18 @@ export function CourseWikiBrowser({
                   className="wiki-overview-link"
                   data-cover={tone}
                   onClick={() => overview(course)}
-                  aria-label={`${course.course} 课程概览，${course.topics.length} 个知识点，来源覆盖 ${course.published_count}/${course.document_count}`}
+                  aria-label={`${course.course} 课程概览，${course.topics.length} 个知识点，来源覆盖 ${coverageText}`}
                 >
                   <span className="wiki-course-info">
                     <strong>{course.course}</strong>
                     <span className="wiki-course-meta">
                       <span>{course.topics.length} 个知识点</span>
-                      <span>
-                        来源 {course.published_count}/{course.document_count}
-                      </span>
+                      <span>来源 {coverageText}</span>
                     </span>
                     <span className="wiki-meter" aria-hidden="true">
                       <span
                         style={{
-                          width: `${(100 * course.published_count) / Math.max(1, course.document_count)}%`,
+                          width: `${coveragePercent}%`,
                         }}
                       />
                     </span>
@@ -723,8 +730,10 @@ export function CourseWikiBrowser({
               {page?.status === "partial" || open.course.status === "partial"
                 ? "部分已发布，当前页面可阅读"
                 : "已发布页面"}{" "}
-              · 来源覆盖 {open.course.published_count}/
-              {open.course.document_count}
+              · 来源覆盖{" "}
+              {open.course.published_count > open.course.document_count
+                ? `${open.course.published_count} 份`
+                : `${open.course.published_count}/${open.course.document_count}`}
             </span>
           }
           actions={

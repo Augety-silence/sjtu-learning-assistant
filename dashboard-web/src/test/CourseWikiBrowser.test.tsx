@@ -570,3 +570,27 @@ it("区分来源已变化与首次待生成，旧版本没有阅读入口", asyn
   expect(screen.queryByRole("button", { name: /课程概览/ })).toBeNull();
   expect(mock).toHaveBeenCalledTimes(1);
 });
+
+it("云端恢复后已发布来源数高于本地目录文档数时进度条截断为 100% 且文案合理", async () => {
+  mock.mockResolvedValueOnce({
+    ...directory,
+    items: [
+      {
+        ...course,
+        status: "partial",
+        document_count: 17,
+        published_count: 53,
+      },
+    ],
+  });
+  const { container } = render(<CourseWikiBrowser />);
+  const btn = await screen.findByRole("button", {
+    name: /马克思主义基本原理 课程概览.*来源覆盖 53 份/,
+  });
+  expect(btn.textContent).toContain("来源 53 份");
+  expect(btn.textContent).not.toContain("53/17");
+  const meterFill = container.querySelector(
+    ".wiki-meter > span",
+  ) as HTMLElement | null;
+  expect(meterFill?.style.width).toBe("100%");
+});

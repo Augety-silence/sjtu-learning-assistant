@@ -1507,7 +1507,9 @@ class KnowledgeCloudBackupService:
         merged_courses = dict(local_courses)
         for cid, record in backup_data["courses"].items():
             if type(cid) is str and isinstance(record, dict):
-                merged_courses[cid] = copy.deepcopy(record)
+                restored_record = copy.deepcopy(record)
+                restored_record["restored_from_cloud"] = True
+                merged_courses[cid] = restored_record
 
         merged = {
             "version": 1,

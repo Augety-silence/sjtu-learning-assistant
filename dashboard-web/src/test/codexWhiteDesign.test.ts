@@ -142,4 +142,26 @@ describe("Codex minimalist high-efficiency white UI tokens & compatibility", () 
     expect(layout).toContain("@media (max-width: 699px)");
     expect(layout).toContain("var(--ai-reading-left, 14px)");
   });
+
+  it("strips native macOS WebKit gradient on single-select controls and uses flat custom chevron styling", () => {
+    const focus = readRel("src/v2/control-focus.css");
+    expect(focus).toContain("select:not([multiple]):not([size])");
+    expect(focus).toContain("-webkit-appearance: none;");
+
+    const metrics = readRel("src/v2/control-metrics.css");
+    expect(metrics).toContain(
+      ':root[data-ui-release="2"] :is(select:not([multiple]):not([size]), select[size="1"])',
+    );
+    expect(metrics).toContain("appearance: none;");
+    expect(metrics).toContain("-webkit-appearance: none;");
+    expect(metrics).toContain("background-image: url(");
+
+    const features = readRel("src/v2/features.css");
+    expect(features).toContain(
+      ".drive-page-size select{padding:0 24px 0 8px!important;",
+    );
+    expect(features).toContain(
+      ".v2-assignment-detail{display:flex;flex-direction:column;",
+    );
+  });
 });

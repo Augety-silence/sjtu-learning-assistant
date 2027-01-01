@@ -1,6 +1,8 @@
 /* 统一焦点反馈：搜索框与输入控件点击时保持原样，仅显示输入光标；弹窗与容器无蓝框；键盘 Tab 导航保留柔和提示。 */
 :root[data-ui-release="2"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),
-:root[data-ui-release="2"] textarea { appearance: none; -webkit-appearance: none; }
+:root[data-ui-release="2"] textarea,
+:root[data-ui-release="2"] select:not([multiple]):not([size]),
+:root[data-ui-release="2"] select[size="1"] { appearance: none; -webkit-appearance: none; }
 
 /* 清除 WKWebView 在弹窗、滚动容器、标题与 tabindex 容器上默认绘制的蓝色系统焦点框。 */
 :root[data-ui-release="2"] :is(

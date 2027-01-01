@@ -25,6 +25,7 @@ export interface RichPreviewContentProps {
   alt?: string;
   language?: string;
   emptyLabel?: string;
+  searchable?: boolean;
 }
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
@@ -225,6 +226,7 @@ export function sanitizePreviewHtml(markup: string) {
 
 export function RichPreviewContent(props: RichPreviewContentProps) {
   if (
+    props.searchable !== false &&
     props.content &&
     ["markdown", "html", "text", "code"].includes(props.kind)
   ) {

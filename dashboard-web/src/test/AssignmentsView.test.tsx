@@ -764,6 +764,29 @@ describe("AssignmentsView", () => {
     expect(screen.getByRole("button", { name: "重新提交" })).toBeTruthy();
     expect(screen.queryByText("提交已由 Canvas 验证")).toBeNull();
   });
+
+  it("hides document search bar for brief assignment descriptions and keeps it for long ones", async () => {
+    vi.mocked(api.getAssignmentDetail).mockResolvedValueOnce({
+      ...assignment,
+      description: "<p>hw1.zip</p>",
+    });
+    const { unmount } = render(<AssignmentsView />);
+    fireEvent.click(await screen.findByRole("button", { name: /项目报告/ }));
+    await screen.findByText("hw1.zip");
+    expect(screen.queryByRole("searchbox", { name: "搜索文档" })).toBeNull();
+    unmount();
+
+    const longDesc = `<p>${"请按要求完成完整实验报告并附测试数据与分析结论。".repeat(20)}</p>`;
+    vi.mocked(api.getAssignmentDetail).mockResolvedValueOnce({
+      ...assignment,
+      description: longDesc,
+    });
+    render(<AssignmentsView />);
+    fireEvent.click(await screen.findByRole("button", { name: /项目报告/ }));
+    expect(
+      await screen.findByRole("searchbox", { name: "搜索文档" }),
+    ).toBeTruthy();
+  });
 });
 
 describe("PanFilePicker", () => {
