@@ -531,10 +531,17 @@ class CourseWiki:
                        for item in source_rows)
                 or {item["id"] for item in source_rows} != covered):
             raise CompiledKnowledgeError("Wiki 正式来源缺少有效独立审校证据。")
-        # 云端备份仅同步 Knowledge Markdown（课件与本学期临时 MD）；
-        # 课堂字幕总结与录音转写位于 App Support，每台设备独立生成的非确定性总结哈希不同。
-        backed_up_prefixes = ("自动课件 Markdown/", "本学期临时下载 Markdown/")
-        has_external_divergence = not (covered <= allowed)
+        # 云端备份同步 Knowledge Markdown（课件、本学期临时 MD 与 Recordings ASR）；
+        # 课堂字幕总结位于 App Support，每台设备独立生成的非确定性总结哈希不同。
+        backed_up_prefixes = (
+            "自动课件 Markdown/",
+            "本学期临时下载 Markdown/",
+            "录播原始转写（人工未校对）/",
+        )
+        has_external_divergence = (
+            not (covered <= allowed)
+            or (not record.get("batches") and record.get("fingerprint") != group["fingerprint"])
+        )
         for row in source_rows:
             local = local_by_id.get(row["id"])
             if local is None:

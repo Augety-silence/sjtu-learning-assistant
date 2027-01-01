@@ -55,7 +55,8 @@
 :root[data-ui-release="2"] .startup-guide-dialog .config-dialog :is(.canvas-token-guide, .school-model-guide) { color: var(--v2-ink); }
 :root[data-ui-release="2"] .startup-guide-dialog .config-dialog :is(.canvas-token-guide, .school-model-guide) ol { display: grid; gap: 6px; padding-left: 22px; margin: 10px 0; list-style: decimal; }
 :root[data-ui-release="2"] .startup-guide-dialog .config-dialog :is(.canvas-token-guide, .school-model-guide) li { padding-left: 2px; }
-:root[data-ui-release="2"] .startup-guide-dialog .config-dialog :is(input:not([type=checkbox]), select) { font-size: 14px; line-height: 20px; min-height: 36px; padding: 7px 10px; }
+:root[data-ui-release="2"] .startup-guide-dialog .config-dialog input:not([type=checkbox]) { font-size: 14px; line-height: 20px; min-height: 36px; padding: 7px 10px; }
+:root[data-ui-release="2"] .startup-guide-dialog .config-dialog select:not([multiple]) { font-size: 14px; line-height: 20px; min-height: 36px; padding: 0 32px 0 11px; }
 :root[data-ui-release="2"] .startup-guide-dialog .config-dialog .ai-source-switch { margin-bottom: 12px; }
 :root[data-ui-release="2"] .startup-guide-read-status { flex: none; margin-top: 12px; font-size: 14px; line-height: 22px; color: var(--v2-muted); }
 :root[data-ui-release="2"] .startup-guide-footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px var(--guide-gutter); border-top: 1px solid var(--v2-line); background: var(--v2-bg); }

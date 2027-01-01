@@ -161,7 +161,39 @@ describe("Codex minimalist high-efficiency white UI tokens & compatibility", () 
       ".drive-page-size select{padding:0 24px 0 8px!important;",
     );
     expect(features).toContain(
+      ".token-usage-period select{font-size:12px!important;padding:0 26px 0 10px!important;",
+    );
+    expect(features).toContain(
       ".v2-assignment-detail{display:flex;flex-direction:column;",
+    );
+    expect(features).toContain(".v2-assignment-detail>*{flex-shrink:0}");
+    expect(features).toContain(
+      ".assignment-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));",
+    );
+
+    const startupGuide = readRel("src/components/StartupGuide.css");
+    expect(startupGuide).toContain(
+      ".startup-guide-dialog .config-dialog select:not([multiple])",
+    );
+    expect(startupGuide).toContain("padding: 0 32px 0 11px;");
+
+    const videoCourseware = readRel("src/v2/video-courseware.css");
+    expect(videoCourseware).toContain("padding: 0 26px 0 8px;");
+
+    const qaLayout = readRel("src/v2/qa-layout.css");
+    expect(qaLayout).not.toContain(
+      ".assignment-file-drop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; }",
+    );
+    expect(qaLayout).not.toContain(
+      ".assignment-local-file-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex-basis: 100%;",
+    );
+
+    const monochrome = readRel("src/v2/monochrome.css");
+    expect(monochrome).not.toContain(
+      ".assignment-submit-workspace :is(h4,label,p,small)",
+    );
+    expect(monochrome).toContain(
+      ".submission-forms button:not(.v2-button-default):not(.primary):hover:not(:disabled)",
     );
   });
 });

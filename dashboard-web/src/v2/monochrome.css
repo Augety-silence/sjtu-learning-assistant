@@ -14,8 +14,8 @@
 :root[data-ui-release="2"] .v2-button:disabled {opacity:1;color:var(--button-disabled-ink);background:var(--button-disabled-surface);border-color:transparent;cursor:default}
 :root[data-ui-release="2"][data-input-modality="keyboard"] button:focus-visible {outline-color:color-mix(in srgb, var(--v2-ink) 42%, transparent)}
 :root[data-ui-release="2"] :is(button[aria-selected=true],button[data-state=active],button.is-selected), :root[data-ui-release="2"] .v2-sidebar button[aria-current=page] {font-weight:600}
-:root[data-ui-release="2"] .assignment-submit-workspace :is(h4,label,p,small), :root[data-ui-release="2"] .submission-forms {color:var(--v2-ink)}
-:root[data-ui-release="2"] .submission-forms button:hover:not(:disabled) {color:var(--button-ink);background:var(--button-hover)}
+:root[data-ui-release="2"] .assignment-submit-workspace :is(h4,label), :root[data-ui-release="2"] .submission-forms {color:var(--v2-ink)}
+:root[data-ui-release="2"] .submission-forms button:not(.v2-button-default):not(.primary):hover:not(:disabled) {color:var(--button-ink);background:var(--button-hover)}
 :root[data-ui-release="2"] .ai-composer-actions>button:last-child {background:var(--button-primary);color:var(--button-primary-ink)}
 :root[data-ui-release="2"] .ai-composer-actions>button:last-child:disabled {background:var(--button-disabled-surface);color:var(--button-disabled-ink)}
 :root[data-ui-release="2"] .ai-composer-actions>.ai-stop-button:last-child {background:var(--v2-soft);color:var(--v2-ink)}

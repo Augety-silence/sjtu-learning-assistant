@@ -23,7 +23,7 @@ from sjtu_learning_assistant.cloud_storage import (
     CloudItem,
     CloudNotFoundError,
 )
-from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge
+from sjtu_learning_assistant.compiled_knowledge import CompiledKnowledge, CompiledKnowledgeError
 from sjtu_learning_assistant.course_scope import knowledge_metadata
 from sjtu_learning_assistant.dashboard_service import DashboardService
 from sjtu_learning_assistant.knowledge_wiki import CourseWiki
@@ -603,6 +603,67 @@ class KnowledgeCloudBackupAcceptanceTests(unittest.TestCase):
         )
         self.assertEqual("partial", pub_xtranscript["status"])
         self.assertGreaterEqual(len(pub_xtranscript["pages"]), 2)
+
+        # Edge case 0b: modifying a backed-up Recordings ASR source MUST invalidate the restored Wiki (not treated as external transcript)
+        fall_group_with_modified_asr = {
+            **fall_group,
+            "ready": [
+                *fall_group["ready"],
+                {
+                    "id": extra_sid,
+                    "title": "录播转写.md",
+                    "citation": "录播原始转写（人工未校对）/Recordings ASR/2026-2027 Fall/数据库原理/rec.md",
+                    "status": "completed",
+                    "abstract": "",
+                    "text": "被用户本地修改过的录播转写",
+                    "sha256": "d" * 64,
+                    "canonical_sha256": "d" * 64,
+                },
+            ],
+        }
+        with self.assertRaises(CompiledKnowledgeError):
+            wiki_b._verified_cloud_restored_publication(
+                fall_group_with_modified_asr, restored_wiki_json["courses"][fall_cid]
+            )
+
+        # Edge case 0c: non-batched cloud-restored Wiki where ALL covered sources exist locally with matching
+        # SHA-256, plus an additional local document on Device B (fingerprint changed), MUST remain readable as partial.
+        fall_group_with_extra_local_doc = {
+            **fall_group,
+            "fingerprint": "f" * 64,
+            "ready": [
+                *fall_group["ready"],
+                {
+                    "id": extra_sid,
+                    "title": "课堂回放总结.md",
+                    "citation": "课堂字幕与总结/fake/lesson.md",
+                    "status": "completed",
+                    "abstract": "",
+                    "text": "与备份哈希一致的来源",
+                    "sha256": extra_sha,
+                    "canonical_sha256": extra_sha,
+                },
+                {
+                    "id": "e" * 32,
+                    "title": "本地新增课件.md",
+                    "citation": "自动课件 Markdown/2026-2027 Fall/数据库原理/extra.md",
+                    "status": "completed",
+                    "abstract": "",
+                    "text": "设备 B 本地新下载的一份课件",
+                    "sha256": "e" * 64,
+                    "canonical_sha256": "e" * 64,
+                },
+            ],
+        }
+        with self.assertRaises(CompiledKnowledgeError):
+            wiki_b._verified_publication(
+                fall_group_with_extra_local_doc, restored_wiki_json["courses"][fall_cid]
+            )
+        pub_extra_local = wiki_b._verified_cloud_restored_publication(
+            fall_group_with_extra_local_doc, restored_wiki_json["courses"][fall_cid]
+        )
+        self.assertEqual("partial", pub_extra_local["status"])
+        self.assertGreaterEqual(len(pub_extra_local["pages"]), 2)
 
         # Edge case 1: modifying a local overlapping source MUST still mark Wiki stale
         local_md = km_b / "Courses" / (seeded["rel_fall"] + ".md")

@@ -173,3 +173,16 @@ class WindowsCalendarTests(unittest.TestCase):
         other=NativeCalendarService(self.path,platform='win32')
         self.assertEqual(row,other.call('save',self.create))
         self.assertEqual(1,len(other.call('events',dict(start_at=self.create['start_at'],end_at=self.create['end_at']))['items']))
+
+    def test_default_path_uses_app_support_dir_not_legacy_lowercase_dir(self):
+        import os
+        from unittest.mock import patch
+        custom_root = Path(self.temp.name) / "isolated-app-support"
+        with patch.dict(os.environ, {"SJTU_APP_SUPPORT_DIR": str(custom_root)}):
+            svc = NativeCalendarService()
+        self.assertEqual(custom_root.resolve() / "native_calendar.sqlite3", svc.path)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SJTU_APP_SUPPORT_DIR", None)
+            svc_default = NativeCalendarService()
+        self.assertNotIn("sjtu-learning-assistant", svc_default.path.parts)
+        self.assertIn("SJTU Learning Assistant", svc_default.path.parts)

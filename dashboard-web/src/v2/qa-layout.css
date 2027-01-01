@@ -10,8 +10,8 @@
 
 /* 作业选取云盘文件：固定视口高度、单行工具栏与防滚动穿透，彻底消除切换抖动。 */
 .assignment-upload-block { display: grid; gap: 12px; min-width: 0; }
-.assignment-file-drop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; }
-.assignment-local-file-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex-basis: 100%; padding-top: 6px; font-size: 13px; }
+.assignment-file-drop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.assignment-local-file-ready { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 8px 10px; font-size: 13px; }
 .pan-picker {
   width: 100%;
   min-width: 0;

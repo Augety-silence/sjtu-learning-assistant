@@ -12,8 +12,6 @@ from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from platformdirs import user_data_path
-
 
 class NativeCalendarError(RuntimeError):
     def __init__(self, message, *, recovery=None):
@@ -158,7 +156,11 @@ class EventKitAdapter:
 class NativeCalendarService:
     def __init__(self, path: Path | None = None, adapter=None, platform=None):
         self.platform = platform or sys.platform
-        self.path = path or user_data_path("sjtu-learning-assistant") / "native_calendar.sqlite3"
+        if path is None:
+            from .database import _default_app_support_dir
+            self.path = _default_app_support_dir() / "native_calendar.sqlite3"
+        else:
+            self.path = path
         self.adapter = adapter
         self.lock = threading.RLock()
 
