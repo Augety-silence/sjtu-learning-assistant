@@ -571,6 +571,39 @@ class KnowledgeCloudBackupAcceptanceTests(unittest.TestCase):
         self.assertTrue(legacy_res["ok"], legacy_res)
         self.assertEqual("partial", legacy_res["data"]["items"][0]["status"])
 
+        # Edge case 0: independently regenerated per-device transcript (outside Knowledge Markdown) with a
+        # different SHA-256 must NOT invalidate the cloud-restored Wiki when backed-up course MD still matches.
+        ck_b = CompiledKnowledge(
+            lambda: SimpleNamespace(archive_root=str(archive_b)),
+            archive_b.parent / "projects.json",
+            metadata=lambda: knowledge_metadata(engine_b, archive_b),
+            engine=engine_b,
+        )
+        wiki_b = CourseWiki(ck_b)
+        groups_b = wiki_b._snapshot(ck_b._catalog(), allow_partial=True)
+        fall_group = next(g for g in groups_b if g["id"] == fall_cid)
+        fall_group_with_transcript = {
+            **fall_group,
+            "ready": [
+                *fall_group["ready"],
+                {
+                    "id": extra_sid,
+                    "title": "课堂回放总结.md",
+                    "citation": "课堂字幕与总结/fake/lesson.md",
+                    "status": "completed",
+                    "abstract": "",
+                    "text": "另一台设备重新生成的课堂总结",
+                    "sha256": "c" * 64,
+                    "canonical_sha256": "c" * 64,
+                },
+            ],
+        }
+        pub_xtranscript = wiki_b._verified_cloud_restored_publication(
+            fall_group_with_transcript, restored_wiki_json["courses"][fall_cid]
+        )
+        self.assertEqual("partial", pub_xtranscript["status"])
+        self.assertGreaterEqual(len(pub_xtranscript["pages"]), 2)
+
         # Edge case 1: modifying a local overlapping source MUST still mark Wiki stale
         local_md = km_b / "Courses" / (seeded["rel_fall"] + ".md")
         original_md = local_md.read_text(encoding="utf-8")

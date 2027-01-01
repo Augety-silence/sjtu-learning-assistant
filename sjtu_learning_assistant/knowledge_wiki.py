@@ -504,7 +504,7 @@ class CourseWiki:
         return bool(record) and (record.get("restored_from_cloud") is True or cloud_restored_sync)
 
     def _verified_cloud_restored_publication(self, group, record):
-        """跨设备云端恢复后，核验本地已恢复的正式 Wiki 页与独立审校证据；对本地存在的来源仍严格校验哈希。"""
+        """跨设备云端恢复后，核验本地已恢复的正式 Wiki 页与独立审校证据；对备份范围内的本地来源仍严格校验哈希。"""
         status = record.get("publication_status", record.get("status"))
         if status not in {"completed", "partial"}:
             raise CompiledKnowledgeError("Wiki 尚无当前正式发布。")
@@ -512,9 +512,8 @@ class CourseWiki:
         if type(raw_source_ids) is not list or not raw_source_ids or any(type(x) is not str or not x for x in raw_source_ids):
             raise CompiledKnowledgeError("Wiki 正式发布来源为空。")
         covered = set(raw_source_ids)
-        allowed = {item["id"] for item in group["ready"]}
-        if covered <= allowed:
-            raise CompiledKnowledgeError("Wiki 正式来源缺少独立审校证据。")
+        local_by_id = {item["id"]: item for item in group["ready"]}
+        allowed = set(local_by_id)
         pages = self._verified_pages(record)
         if len(pages) < 2 or _ids(pages[0]["source_ids"], covered) != covered:
             raise CompiledKnowledgeError("Wiki 正式索引来源无效。")
@@ -532,11 +531,22 @@ class CourseWiki:
                        for item in source_rows)
                 or {item["id"] for item in source_rows} != covered):
             raise CompiledKnowledgeError("Wiki 正式来源缺少有效独立审校证据。")
-        local_hashes = {item["id"]: {item["sha256"], item.get("canonical_sha256", item["sha256"])}
-                        for item in group["ready"]}
+        # 云端备份仅同步 Knowledge Markdown（课件与本学期临时 MD）；
+        # 课堂字幕总结与录音转写位于 App Support，每台设备独立生成的非确定性总结哈希不同。
+        backed_up_prefixes = ("自动课件 Markdown/", "本学期临时下载 Markdown/")
+        has_external_divergence = not (covered <= allowed)
         for row in source_rows:
-            if row["id"] in local_hashes and row["sha256"] not in local_hashes[row["id"]]:
-                raise CompiledKnowledgeError("Wiki 本地已存在来源已变化，未发布。")
+            local = local_by_id.get(row["id"])
+            if local is None:
+                continue
+            local_hashes = {local["sha256"], local.get("canonical_sha256", local["sha256"])}
+            if row["sha256"] not in local_hashes:
+                citation = str(local.get("citation") or "")
+                if citation.startswith(backed_up_prefixes):
+                    raise CompiledKnowledgeError("Wiki 本地已存在来源已变化，未发布。")
+                has_external_divergence = True
+        if not has_external_divergence:
+            raise CompiledKnowledgeError("Wiki 正式来源缺少独立审校证据。")
         review = evidence.get("review")
         if (type(review) is not dict or review.get("approved") is not True or review.get("issues") != []
                 or _ids(review.get("covered_documents"), covered) != covered):
