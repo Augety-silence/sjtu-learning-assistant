@@ -620,13 +620,17 @@ export function InAppBrowserModal({
                 detached,
                 windowClosed:
                   detached &&
-                  (live.phase === "closed" || live.visibility === "hidden"),
+                  (live.phase === "closed" ||
+                    live.visibility === "hidden" ||
+                    live.placement === "hidden"),
                 error:
                   live.phase === "failed"
                     ? tab.error || "页面加载失败，可重试或在系统浏览器打开。"
-                    : live.phase === "blocked"
-                      ? "已拦截不支持的页面导航。"
-                      : "",
+                    : live.phase === "cleared"
+                      ? "网页登录态已清除，请重新加载页面。"
+                      : live.phase === "blocked"
+                        ? "已拦截不支持的页面导航。"
+                        : "",
               };
             }),
           );
@@ -679,7 +683,8 @@ export function InAppBrowserModal({
       activeTab.phase !== "blank" &&
       activeTab.phase !== "failed" &&
       activeTab.phase !== "blocked" &&
-      activeTab.phase !== "closed",
+      activeTab.phase !== "closed" &&
+      activeTab.phase !== "cleared",
   );
 
   useEffect(() => {
@@ -1152,12 +1157,15 @@ export function InAppBrowserModal({
             {!activeTab.detached &&
               (activeTab.phase === "failed" ||
                 activeTab.phase === "blocked" ||
-                activeTab.phase === "closed") && (
+                activeTab.phase === "closed" ||
+                activeTab.phase === "cleared") && (
                 <div className="in-app-browser-placeholder" role="alert">
                   <h3>
                     {activeTab.phase === "blocked"
                       ? "已拦截不支持的导航"
-                      : "页面加载未完成"}
+                      : activeTab.phase === "cleared"
+                        ? "网页登录态已清除"
+                        : "页面加载未完成"}
                   </h3>
                   <p>{activeTab.error || activeUrl}</p>
                   <div className="in-app-browser-placeholder-actions">

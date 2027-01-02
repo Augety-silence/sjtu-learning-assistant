@@ -85,6 +85,7 @@ export function AIBrowserPanel({
   onClose,
   busy,
   active = true,
+  panelOpen,
   embedded = false,
   readingView,
   onReadingChange,
@@ -95,12 +96,16 @@ export function AIBrowserPanel({
   onClose: () => void;
   busy: boolean;
   active?: boolean;
+  panelOpen?: boolean;
   embedded?: boolean;
   readingView?: boolean;
   onReadingChange?: (reading: boolean) => void;
   onCommunityChange?: (available: boolean) => void;
   onWebsiteChange?: (request: AIWebsiteRequest) => void;
 }) {
+  const effectivePanelOpen = panelOpen ?? active;
+  const wasPanelOpen = useRef(effectivePanelOpen);
+  const wasActive = useRef(active);
   const viewport = useRef<HTMLDivElement>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [site, setSite] = useState(() => websiteRequest?.site || savedSite());
@@ -122,6 +127,8 @@ export function AIBrowserPanel({
   websiteChanged.current = onWebsiteChange;
   const openedSelection = useRef<string | null>(null);
   const pendingSelection = useRef<string | null>(null);
+  const clearedReopened = useRef(false);
+  const [reopenEpoch, setReopenEpoch] = useState(0);
   const [mode, setMode] = useState("full");
   const [error, setError] = useState("");
   const errorSource = useRef<"mount" | "action" | null>(null);
@@ -144,7 +151,7 @@ export function AIBrowserPanel({
     (page) =>
       page.profile === profile &&
       typeof page.site === "string" &&
-      !["closed", "failed"].includes(page.phase) &&
+      !["closed", "failed", "cleared", "clearing"].includes(page.phase) &&
       (!page.background_only || page.site === site),
   );
   const currentUrl =
@@ -217,7 +224,12 @@ export function AIBrowserPanel({
   };
   useEffect(() => {
     const fresh = websiteRequest && handledRequest.current !== websiteRequest;
-    const next = fresh ? websiteRequest.site : site;
+    const panelReopened = !wasPanelOpen.current && effectivePanelOpen;
+    const becameActive = !wasActive.current && active;
+    wasPanelOpen.current = effectivePanelOpen;
+    wasActive.current = active;
+    if (!active) clearedReopened.current = false;
+    let next = fresh ? websiteRequest.site : site;
     const account = fresh ? websiteRequest.profile : profile;
     if (fresh) {
       handledRequest.current = websiteRequest;
@@ -229,6 +241,15 @@ export function AIBrowserPanel({
       setOptionsOpen(false);
       addressEditing.current = false;
       if (next !== "community") setCommunityReading(false);
+    } else if (panelReopened && active && isTransientFacilitySite(next)) {
+      next = savedSite();
+      requestedSite.current = next;
+      actionContext.current = { active, site: next, profile: account };
+      setSite(next);
+      setPanelError("", null);
+      setOptionsOpen(false);
+      addressEditing.current = false;
+      setCommunityReading(false);
     }
     if (!active || next === "community") return;
     if (
@@ -238,17 +259,23 @@ export function AIBrowserPanel({
     )
       return;
     const selection = `${account}:${next}`;
+    const targetState = campusBrowserContextState(snapshot, account, next) as
+      | PageState
+      | undefined;
     if (
-      state?.site === next &&
-      state.profile === account &&
-      ["closed", "failed", "blocked"].includes(state.phase)
+      targetState?.site === next &&
+      targetState.profile === account &&
+      ["closed", "failed", "blocked", "cleared"].includes(targetState.phase)
     )
       openedSelection.current = null;
-    if (
-      openedSelection.current === selection ||
-      pendingSelection.current === selection
-    )
+    if (openedSelection.current === selection) {
+      if (becameActive) {
+        requestedSite.current = next;
+        void action("campus_web_activate", { site: next, profile: account });
+      }
       return;
+    }
+    if (pendingSelection.current === selection) return;
     pendingSelection.current = selection;
     requestedSite.current = next;
     void action("campus_web_open", { site: next, profile: account }).then(
@@ -259,7 +286,7 @@ export function AIBrowserPanel({
           pendingSelection.current = null;
       },
     );
-  }, [websiteRequest, active, site, profile]);
+  }, [websiteRequest, active, effectivePanelOpen, site, profile, reopenEpoch]);
   useEffect(() => {
     const chosen = initialSites.find((item) => item.id === site);
     if (!chosen || (profile !== "default" && profile !== "secondary")) return;
@@ -318,6 +345,7 @@ export function AIBrowserPanel({
         ["opening", "loaded", "authenticating"].includes(current.phase)
       ) {
         openedSelection.current = `${profile}:${current.site}`;
+        clearedReopened.current = false;
         if (
           errorSource.current === "mount" &&
           current.site === site &&
@@ -325,8 +353,33 @@ export function AIBrowserPanel({
         ) {
           setPanelError("", null);
         }
+      } else if (
+        current &&
+        ["closed", "failed", "blocked", "cleared"].includes(current.phase)
+      ) {
+        const selection = `${profile}:${current.site}`;
+        if (openedSelection.current === selection) {
+          openedSelection.current = null;
+        }
+        if (
+          current.phase === "cleared" &&
+          current.site === site &&
+          active &&
+          !clearedReopened.current &&
+          pendingSelection.current !== selection
+        ) {
+          clearedReopened.current = true;
+          setReopenEpoch((value) => value + 1);
+        }
       }
-      if (current?.site && current.site !== site) {
+      if (
+        current?.site &&
+        current.site !== site &&
+        !(
+          isTransientFacilitySite(current.site) &&
+          !isTransientFacilitySite(site)
+        )
+      ) {
         setCommunityReading(false);
         setSite(current.site);
         if (!isTransientFacilitySite(current.site)) {
@@ -601,11 +654,40 @@ export function AIBrowserPanel({
                     }
                   }}
                 >
-                  {(snapshot?.sites || initialSites).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label}
-                    </option>
-                  ))}
+                  {(() => {
+                    const allSites = snapshot?.sites || initialSites;
+                    const primarySites = allSites.filter(
+                      (s) => !isTransientFacilitySite(s.id) && s.id !== "web",
+                    );
+                    const secondarySites = allSites.filter(
+                      (s) => isTransientFacilitySite(s.id) || s.id === "web",
+                    );
+                    if (primarySites.length > 0 && secondarySites.length > 0) {
+                      return (
+                        <>
+                          <optgroup label="常用校内平台">
+                            {primarySites.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="设施预约与其他">
+                            {secondarySites.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </>
+                      );
+                    }
+                    return allSites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ));
+                  })()}
                 </select>
               </label>
               <label>

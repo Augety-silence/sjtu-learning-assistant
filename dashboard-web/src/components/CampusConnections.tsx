@@ -62,6 +62,7 @@ export function CampusConnections({
         await refresh();
         setWaiting(false);
         setNotice("校园连接已断开。");
+        window.dispatchEvent(new Event("sjtu-campus-configured"));
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "校园连接未完成。");

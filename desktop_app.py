@@ -2228,6 +2228,12 @@ class DesktopBridge:
         _empty_payload(payload)
         sso = self._campus_sso_service()
         result = sso.disconnect()
+        from sjtu_learning_assistant.campus_web_session import CampusSessionCache
+        try:
+            cache_root = self._campus_browser.root if self._campus_browser is not None else sso.root
+            CampusSessionCache(cache_root, 'default').clear_sso_cookies()
+        except Exception:
+            pass
         if self._campus_browser is not None and callable(getattr(self._campus_browser, 'sync_login_generation', None)):
             self._campus_browser.sync_login_generation('default', sso.generation(), clear_sso_cookies=True)
         return result
@@ -2282,8 +2288,19 @@ class DesktopBridge:
         if campus.supported:
             campus.prepare_login('default')
             result = self._jaccount_service().begin_authorization(embedded=True)
-            campus.navigate('mail', 'default', 'url', result['url'])
-            return {"state": "authorizing", "automatic_callback": True, "presentation": "embedded"}
+            nav = dict(campus.navigate('mail', 'default', 'url', result['url']))
+            state = {}
+            if getattr(campus, 'multi_context', False):
+                child = campus.contexts.get(('default', 'mail'))
+                if child is not None:
+                    with child.lock:
+                        state = dict(child.states.get('default', {}))
+            else:
+                state = dict(getattr(campus, 'states', {}).get('default', {}))
+            surface_mode = nav.get('surface_mode', state.get('surface_mode'))
+            placement = nav.get('placement', state.get('placement'))
+            presentation = 'detached' if surface_mode == 'window' or placement == 'detached' else 'embedded'
+            return {"state": "authorizing", "site": "mail", "supported": True, "automatic_callback": True, "presentation": presentation}
         result = self._jaccount_service().begin_authorization()
         if not webbrowser.open(result["url"]):
             self._jaccount_service().close_callback()

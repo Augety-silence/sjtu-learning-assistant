@@ -480,7 +480,11 @@ export async function openSpeechLogin() {
   await invoke("campus_web_open", { site: "transcribe", profile: "default" });
   localStorage.setItem("sjtu.ai.browser-site", "transcribe");
   localStorage.setItem("sjtu.ai.browser-open", "true");
+  localStorage.setItem("sjtu.campus.panel-open", "true");
+  localStorage.setItem("sjtu.campus.panel-tab", "browser");
   window.location.hash = "/ai-chat";
+  const { requestAIWebsite } = await import("@/lib/aiWebsiteNavigation");
+  requestAIWebsite("transcribe", "default");
   window.dispatchEvent(new Event("sjtu-open-ai-browser"));
 }
 

@@ -536,6 +536,7 @@ export function CampusBrowserScreen({
     preserveSession,
     connectServices,
     profile,
+    mountedSite,
     rejectNativeFailure,
   ]);
   const guideHasConnectionCheck =

@@ -612,8 +612,15 @@ class WindowsCampusBrowser:
             except Exception:
                 self._ui(self._fail_startup)
                 return
-            from .campus_web_session import saved_sso_rows, merge_saved_sso_rows
-            saved = saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)
+            from .campus_web_session import default_sso_blocked, is_sso_cookie_row, saved_sso_rows, merge_saved_sso_rows
+            if self.profile == 'default':
+                if default_sso_blocked(self.support_root, self.campus_login_generation):
+                    rows = [r for r in rows if not is_sso_cookie_row(r)]
+                    saved = []
+                else:
+                    saved = saved_sso_rows(self.support_root, self.profile, self.campus_login_generation)
+            else:
+                saved = self.session_cache.sso_rows() if callable(getattr(self.session_cache, 'sso_rows', None)) else []
             def apply():
                 if self.stopping or self.clearing or generation != self.session_generation: return
                 def existing(cookies, error):
@@ -695,6 +702,9 @@ class WindowsCampusBrowser:
                             return
                 except Exception:
                     pass
+                if self.campus_login_generation != login_generation or self.clearing or self.stopping:
+                    if completion: self._ui(completion)
+                    return
                 live_ja = ja_auth_cookie_value(rows)
                 shared = shared_sso_rows(self.support_root, self.profile, login_generation, cache=self.session_cache)
                 shared_ja = ja_auth_cookie_value(shared)
@@ -704,11 +714,13 @@ class WindowsCampusBrowser:
                     self.session_cache.save(rows, generation=cache_generation, preserve_existing_sso=True)
                 else:
                     self.session_cache.save(rows, generation=cache_generation)
-                    if self.profile == 'default' and not self.clearing and generation == self.session_generation:
+                    if (self.profile == 'default' and not self.clearing
+                            and generation == self.session_generation
+                            and self.campus_login_generation == login_generation):
                         try:
                             from .campus_sso import CampusSSOService
                             sso = CampusSSOService(self.support_root)
-                            try: sso.capture(rows, generation=login_generation)
+                            try: sso.capture(rows, generation=login_generation, allow_reenable=fresh_sso)
                             finally: sso.close()
                         except Exception: pass
                 def after():
@@ -777,12 +789,15 @@ class WindowsCampusBrowser:
                 self.sso_attempts.pop(self.site, None)
                 self.library_auth_probe_url = None
                 self.resume_sso(allow_login=True)
-        elif self.site == 'canvas' and host == 'oc.sjtu.edu.cn' and parts.path in {'/login', '/login/canvas'}:
+        elif (self.site == 'canvas' or getattr(self, 'is_tab', False)) and host == 'oc.sjtu.edu.cn' and parts.path in {'/login', '/login/canvas'}:
             self.sso_attempts.pop('canvas', None)
             self.resume_sso()
         elif self.site == 'questionnaire' and host == 'wj.sjtu.edu.cn' and parts.path == '/user/login':
             self.sso_attempts.pop('questionnaire', None)
             self.resume_sso()
+        elif getattr(self, 'is_tab', False) and host == 'jaccount.sjtu.edu.cn':
+            self.sso_attempts.pop('canvas', None)
+            self.core.Reload()
         elif (self.phase == 'authenticating' or self.auth == 'needs_login') and host == 'jaccount.sjtu.edu.cn' and self.site in SITES:
             self.sso_attempts.pop(self.site, None)
             self.core.Navigate(SITES[self.site][1])
@@ -795,6 +810,9 @@ class WindowsCampusBrowser:
         if not changed and not clear_sso_cookies:
             return
         self.known_ja_auth_cookie = None
+        self.sso_attempts.clear()
+        if clear_sso_cookies and callable(getattr(self.session_cache, 'invalidate_pending', None)):
+            self.session_cache.invalidate_pending()
         if clear_sso_cookies and self.core is not None:
             try:
                 manager = self.core.CookieManager
@@ -953,11 +971,12 @@ class WindowsCampusBrowser:
             else:
                 self.evaluate_fixed(sso_script,{'allow_login':allow_login},checked,async_body=True)
             return
-        if (not self.stopping and not self.clearing and self.site == 'canvas'
+        if (not self.stopping and not self.clearing
+                and (self.site == 'canvas' or getattr(self, 'is_tab', False))
                 and parts.hostname == 'oc.sjtu.edu.cn'
                 and parts.path in {'/login', '/login/canvas'}
                 and not getattr(self, 'canvas_private_navigation', False)
-                and getattr(self, 'canvas_connection', None) is None
+                and not getattr(getattr(self, 'canvas_connection', None), 'active', False)
                 and self.sso_attempts.get('canvas', 0) < 1
                 and getattr(self, 'known_ja_auth_cookie', None)):
             self.sso_attempts['canvas'] = 1

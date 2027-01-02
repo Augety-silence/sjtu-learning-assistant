@@ -352,11 +352,32 @@ def ja_auth_cookie_value(rows):
     return None
 
 
+def default_sso_blocked(root, generation=None, *, service_factory=None):
+    """默认账户已断开、已过期或代际已推进时，禁止再从浏览器缓存回注旧 SSO Cookie。"""
+    try:
+        from .campus_sso import CampusSSOService
+        service = service_factory(root) if service_factory else CampusSSOService(root, client=object())
+        try:
+            data = service._read()
+        finally:
+            service.close()
+    except Exception:
+        return False
+    if data.get('disabled') or data.get('needs_login'):
+        return True
+    if generation is not None and generation != data.get('generation', 0):
+        return True
+    return False
+
+
 def shared_sso_rows(root, profile, generation, *, cache=None, service_factory=None):
-    """读取同档案当前最新的共享 SSO Cookie；default 优先 CampusSSO，其次加密会话缓存。"""
-    saved = saved_sso_rows(root, profile, generation, service_factory=service_factory)
-    if saved:
-        return saved
+    """读取同档案当前最新的共享 SSO Cookie；default 优先 CampusSSO，断开/过期后绝不回退缓存。"""
+    if profile == 'default':
+        if default_sso_blocked(root, generation, service_factory=service_factory):
+            return []
+        saved = saved_sso_rows(root, profile, generation, service_factory=service_factory)
+        if saved:
+            return saved
     if cache is not None and callable(getattr(cache, 'sso_rows', None)):
         return cache.sso_rows()
     return []
@@ -595,6 +616,36 @@ class CampusSessionCache:
 
     def retry(self):
         with self.lock:self.key_failed=False;self.state='not_loaded'
+
+    def clear_sso_cookies(self):
+        """断开统一校园登录时仅剥离缓存中的 jAccount SSO Cookie，防止旧凭据被回注。"""
+        with self.lock:
+            self.generation += 1
+            try:
+                if self.path.parent.is_symlink() or self.path.is_symlink():
+                    return False
+                if not self.path.exists():
+                    self.rows = [r for r in self.rows if not is_sso_cookie_row(r)]
+                    return True
+                with self._disk_lock():
+                    if self.account_epoch() != self.epoch or not self.path.exists():
+                        self.rows = []
+                        return True
+                    remaining = [r for r in self._rows(self._decoded()) if not is_sso_cookie_row(r)]
+                    self.rows = remaining
+                    if not remaining:
+                        self.path.unlink(missing_ok=True)
+                        self.digest = None
+                        self.state = 'empty'
+                        return True
+                    encoded = json.dumps({'version': 1, 'identity': self.identity, 'cookies': remaining},
+                                         ensure_ascii=False, separators=(',', ':')).encode()
+                    self._replace(self.path, self._cipher().encrypt(encoded))
+                    self.digest = hashlib.sha256(encoded).digest()
+                    self.state = 'saved'
+                    return True
+            except Exception:
+                return False
 
     def clear(self):
         with self.lock:

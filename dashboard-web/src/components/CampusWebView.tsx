@@ -109,6 +109,16 @@ export function CampusWebView() {
   const browserAvailable =
     presentation != null && presentation !== "unavailable";
   const state = snapshot?.states.find((item) => item.profile === profile);
+  const profileClearing =
+    state?.phase === "clearing" ||
+    Boolean(
+      snapshot?.contexts?.some(
+        (item) => item.profile === profile && item.phase === "clearing",
+      ),
+    );
+  const visibleSites = (snapshot?.sites ?? []).filter(
+    (site) => site.id !== "web",
+  );
   const label =
     snapshot?.profiles.find((item) => item.id === profile)?.label ?? "默认账户";
   const act = async (action: () => Promise<unknown>) => {
@@ -161,7 +171,7 @@ export function CampusWebView() {
           </select>
         </label>
         <V2Button
-          disabled={busy || !snapshot?.supported || state?.phase === "clearing"}
+          disabled={busy || !snapshot?.supported || profileClearing}
           onClick={() => setConfirm({ kind: "clear", profile, label })}
         >
           <Trash2 size={15} />
@@ -181,7 +191,7 @@ export function CampusWebView() {
         {!error && state?.phase === "opening" && <LoadingSpinner size={14} />}
       </div>
       <div className="campus-web-grid">
-        {snapshot?.sites.map((site) => {
+        {visibleSites.map((site) => {
           const Icon = icons[site.id as keyof typeof icons] ?? BookOpen;
           const siteState =
             campusBrowserContextState(snapshot, profile, site.id) ??
@@ -221,7 +231,7 @@ export function CampusWebView() {
                   )}
                 {browserAvailable && (
                   <V2Button
-                    disabled={busy || state?.phase === "clearing"}
+                    disabled={busy || profileClearing}
                     onClick={() =>
                       void act(() =>
                         presentCampusBrowser(
@@ -263,7 +273,7 @@ export function CampusWebView() {
                 <div className="campus-web-open-actions">
                   {browserAvailable && (
                     <V2Button
-                      disabled={busy || state?.phase === "clearing"}
+                      disabled={busy || profileClearing}
                       onClick={() => {
                         if (
                           presentation !== "embedded" ||
@@ -345,16 +355,21 @@ export function CampusWebView() {
               onClick={() => {
                 const request = confirm;
                 setConfirm(null);
-                void act(() =>
-                  request.kind === "clear"
-                    ? invoke("campus_web_clear", {
-                        profile: request.profile,
-                        confirmed: true,
-                      })
-                    : runWithSystemBrowser(() =>
-                        openExternal(request.site.url),
-                      ),
-                );
+                void act(async () => {
+                  if (request.kind === "clear") {
+                    await invoke("campus_web_clear", {
+                      profile: request.profile,
+                      confirmed: true,
+                    });
+                    if (request.profile === "default") {
+                      window.dispatchEvent(new Event("sjtu-campus-configured"));
+                    }
+                    return;
+                  }
+                  await runWithSystemBrowser(() =>
+                    openExternal(request.site.url),
+                  );
+                });
               }}
             >
               确认

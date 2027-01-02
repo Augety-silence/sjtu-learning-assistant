@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import {
+  type AIWebsiteId,
+  isAIWebsiteRequest,
+  requestAIWebsite,
+} from "@/lib/aiWebsiteNavigation";
 import { getSettings, invoke, openExternal } from "@/lib/api";
 import { createBoundedReadPool } from "@/lib/boundedReadPool";
 import { runWithSystemBrowser } from "@/lib/inAppBrowser";
@@ -241,6 +246,9 @@ export function SchoolModelAPI({
       localStorage.setItem("sjtu.campus.panel-open", "true");
       localStorage.setItem("sjtu.campus.panel-tab", "browser");
       window.location.hash = "/ai-chat";
+      if (isAIWebsiteRequest({ site: result.site, profile: "default" })) {
+        requestAIWebsite(result.site as AIWebsiteId, "default");
+      }
       window.dispatchEvent(new Event("sjtu-open-ai-browser"));
     } catch (reason) {
       if (alive.current && navigationOperation.current === operation) {

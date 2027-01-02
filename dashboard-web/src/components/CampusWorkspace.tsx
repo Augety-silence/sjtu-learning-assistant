@@ -337,6 +337,7 @@ export function CampusWorkspace({ children }: { children: ReactNode }) {
                 embedded
                 busy={false}
                 active={open && tab !== "facilities"}
+                panelOpen={open}
                 onClose={close}
                 readingView={tab === "community"}
                 onReadingChange={(reading) =>

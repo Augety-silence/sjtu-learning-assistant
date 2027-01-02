@@ -483,8 +483,15 @@ class CampusBrowser:
             except (OSError,ValueError):
                 AppHelper.callAfter(self.emit,'failed',self.web);return
             rows=self.session_cache.load()
-            from .campus_web_session import saved_sso_rows,merge_saved_sso_rows
-            saved=saved_sso_rows(self.support_root,self.profile,self.campus_login_generation)
+            from .campus_web_session import default_sso_blocked, is_sso_cookie_row, saved_sso_rows, merge_saved_sso_rows
+            if self.profile == 'default':
+                if default_sso_blocked(self.support_root, self.campus_login_generation):
+                    rows = [r for r in rows if not is_sso_cookie_row(r)]
+                    saved = []
+                else:
+                    saved = saved_sso_rows(self.support_root, self.profile, self.campus_login_generation)
+            else:
+                saved = self.session_cache.sso_rows() if callable(getattr(self.session_cache, 'sso_rows', None)) else []
             # 复用已有云盘连接凭据，免去重新复制UserToken；备用账户不覆盖默认连接。
             if self.profile=='default' and not any(r['domain'].lstrip('.')=='pan.sjtu.edu.cn' and r['name']=='USER_TOKEN' for r in rows):
                 try:
@@ -576,6 +583,9 @@ class CampusBrowser:
                             return
                 except Exception:
                     pass
+                if self.campus_login_generation != login_generation or self.clearing or self.stopping:
+                    AppHelper.callAfter(lambda: completion() if completion else None)
+                    return
                 live_ja = ja_auth_cookie_value(rows)
                 shared = shared_sso_rows(self.support_root, self.profile, login_generation, cache=self.session_cache)
                 shared_ja = ja_auth_cookie_value(shared)
@@ -585,11 +595,12 @@ class CampusBrowser:
                     self.session_cache.save(rows, generation=generation, preserve_existing_sso=True)
                 else:
                     self.session_cache.save(rows, generation=generation)
-                    if self.profile == 'default' and generation == self.session_cache.generation and not self.clearing:
+                    if (self.profile == 'default' and generation == self.session_cache.generation
+                            and not self.clearing and self.campus_login_generation == login_generation):
                         try:
                             from .campus_sso import CampusSSOService
                             service = CampusSSOService(self.support_root)
-                            try: service.capture(rows, generation=login_generation)
+                            try: service.capture(rows, generation=login_generation, allow_reenable=fresh_sso)
                             finally: service.close()
                         except Exception: pass
                 def saved():
@@ -700,12 +711,15 @@ class CampusBrowser:
                 self.library_auth_probe_url = None
                 self.library_identity_terminal = None
                 self.resume_sso(self.web, allow_login=True)
-        elif self.site == 'canvas' and host == 'oc.sjtu.edu.cn' and parts and parts.path in {'/login', '/login/canvas'}:
+        elif (self.site == 'canvas' or getattr(self, 'is_tab', False)) and host == 'oc.sjtu.edu.cn' and parts and parts.path in {'/login', '/login/canvas'}:
             self.sso_attempts.pop('canvas', None)
             self.resume_sso(self.web)
         elif self.site == 'questionnaire' and host == 'wj.sjtu.edu.cn' and parts and parts.path == '/user/login':
             self.sso_attempts.pop('questionnaire', None)
             self.resume_sso(self.web)
+        elif getattr(self, 'is_tab', False) and host == 'jaccount.sjtu.edu.cn':
+            self.sso_attempts.pop('canvas', None)
+            self.web.reload()
         elif (self.phase == 'authenticating' or self.auth == 'needs_login') and host == 'jaccount.sjtu.edu.cn' and self.site in SITES:
             self.sso_attempts.pop(self.site, None)
             self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(SITES[self.site][1])))
@@ -718,7 +732,12 @@ class CampusBrowser:
         if not changed and not clear_sso_cookies:
             return
         self.known_ja_auth_cookie = None
-        if not clear_sso_cookies or self.store is None:
+        self.sso_attempts.clear()
+        if not clear_sso_cookies:
+            return
+        if callable(getattr(self.session_cache, 'invalidate_pending', None)):
+            self.session_cache.invalidate_pending()
+        if self.store is None:
             return
         def clear_old(cookies):
             if self.stopping or self.clearing:
@@ -831,11 +850,11 @@ class CampusBrowser:
             try:view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(sso_script,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
             except Exception as error:library_checked(None,error)
             return
-        if (self.site == 'canvas'
+        if ((self.site == 'canvas' or getattr(self, 'is_tab', False))
                 and parts.hostname == 'oc.sjtu.edu.cn'
                 and parts.path in {'/login', '/login/canvas'}
                 and not getattr(self, 'canvas_private_navigation', False)
-                and getattr(self, 'canvas_connection', None) is None
+                and not getattr(getattr(self, 'canvas_connection', None), 'active', False)
                 and self.sso_attempts.get('canvas', 0) < 1
                 and getattr(self, 'known_ja_auth_cookie', None)):
             self.sso_attempts['canvas'] = 1

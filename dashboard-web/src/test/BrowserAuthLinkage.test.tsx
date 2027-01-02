@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AIBrowserPanel } from "@/components/AIBrowserPanel";
 import { CampusFacilitiesView } from "@/components/CampusFacilitiesView";
+import { CampusWebView } from "@/components/CampusWebView";
 import { JAccountConnections } from "@/components/JAccountConnections";
 import { resetBrowserPresentationForTest } from "@/lib/campusBrowserPresentation";
 
@@ -390,5 +391,255 @@ describe("浏览器打开防图书馆座位抢占与授权联动", () => {
         ),
       ).toBeNull(),
     );
+  });
+
+  it("曾通过设施入口临时打开图书馆座位，关闭侧栏后再次点浏览器自动回到常用平台", async () => {
+    localStorage.setItem("sjtu.ai.browser-site", "canvas");
+    invoke.mockResolvedValue({
+      supported: true,
+      access_mode: "full",
+      sites: [
+        { id: "canvas", label: "Canvas", url: "https://oc.sjtu.edu.cn/" },
+        {
+          id: "library_seat",
+          label: "图书馆座位",
+          url: "https://libseat.sjtu.edu.cn/",
+        },
+      ],
+      states: [
+        {
+          profile: "default",
+          site: "library_seat",
+          phase: "loaded",
+          host: "libseat.sjtu.edu.cn",
+          auth: "signed_in",
+        },
+      ],
+    });
+    const req = { site: "library_seat" as const, profile: "default" as const };
+    const view = render(
+      <AIBrowserPanel
+        websiteRequest={req}
+        active={true}
+        panelOpen={true}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "library_seat",
+        profile: "default",
+      }),
+    );
+    // Close the side panel
+    view.rerender(
+      <AIBrowserPanel
+        websiteRequest={req}
+        active={false}
+        panelOpen={false}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    invoke.mockClear();
+    // Reopen side panel via the Browser button (no new websiteRequest)
+    view.rerender(
+      <AIBrowserPanel
+        websiteRequest={req}
+        active={true}
+        panelOpen={true}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "canvas",
+        profile: "default",
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "选择校内平台" }).textContent,
+    ).toContain("Canvas");
+  });
+
+  it("关闭侧栏期间统一登录把 foreground 切到邮箱，重开侧栏保持原平台不被抢占", async () => {
+    localStorage.setItem("sjtu.ai.browser-site", "canvas");
+    let foregroundSite = "canvas";
+    invoke.mockImplementation(async (name: string) => {
+      if (name === "campus_web_activate") {
+        foregroundSite = "canvas";
+        return { supported: true, site: "canvas", profile: "default" };
+      }
+      return {
+        supported: true,
+        access_mode: "full",
+        sites: [
+          { id: "canvas", label: "Canvas", url: "https://oc.sjtu.edu.cn/" },
+          { id: "mail", label: "交大邮箱", url: "https://mail.sjtu.edu.cn/" },
+        ],
+        foreground: { default: foregroundSite },
+        states: [
+          {
+            profile: "default",
+            site: foregroundSite,
+            phase: "loaded",
+            host:
+              foregroundSite === "canvas"
+                ? "oc.sjtu.edu.cn"
+                : "mail.sjtu.edu.cn",
+            auth: "signed_in",
+          },
+        ],
+        contexts: [
+          {
+            profile: "default",
+            site: "canvas",
+            phase: "loaded",
+            host: "oc.sjtu.edu.cn",
+            auth: "signed_in",
+          },
+          {
+            profile: "default",
+            site: "mail",
+            phase: "loaded",
+            host: "mail.sjtu.edu.cn",
+            auth: "signed_in",
+          },
+        ],
+      };
+    });
+    const view = render(
+      <AIBrowserPanel
+        active={true}
+        panelOpen={true}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "canvas",
+        profile: "default",
+      }),
+    );
+    view.rerender(
+      <AIBrowserPanel
+        active={false}
+        panelOpen={false}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    foregroundSite = "mail";
+    invoke.mockClear();
+    view.rerender(
+      <AIBrowserPanel
+        active={true}
+        panelOpen={true}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_activate", {
+        site: "canvas",
+        profile: "default",
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "选择校内平台" }).textContent,
+    ).toContain("Canvas");
+  });
+
+  it("清除网页登录态进入 cleared 阶段后，重新打开侧栏会重新触发 campus_web_open", async () => {
+    localStorage.setItem("sjtu.ai.browser-site", "drive");
+    let phase = "loaded";
+    invoke.mockImplementation(async (name: string) => {
+      if (name === "campus_web_open") {
+        phase = "opening";
+        return { supported: true, site: "drive", profile: "default" };
+      }
+      return {
+        supported: true,
+        access_mode: "full",
+        sites: [
+          { id: "drive", label: "交大云盘", url: "https://pan.sjtu.edu.cn/" },
+        ],
+        states: [
+          {
+            profile: "default",
+            site: "drive",
+            phase,
+            host: "pan.sjtu.edu.cn",
+            auth: "signed_in",
+          },
+        ],
+        contexts: [
+          {
+            profile: "default",
+            site: "drive",
+            phase,
+            host: "pan.sjtu.edu.cn",
+            auth: "signed_in",
+          },
+        ],
+      };
+    });
+    const view = render(
+      <AIBrowserPanel
+        active={true}
+        panelOpen={true}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "drive",
+        profile: "default",
+      }),
+    );
+    phase = "cleared";
+    view.rerender(
+      <AIBrowserPanel
+        active={false}
+        panelOpen={false}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    invoke.mockClear();
+    view.rerender(
+      <AIBrowserPanel
+        active={true}
+        panelOpen={true}
+        onClose={() => {}}
+        busy={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("campus_web_open", {
+        site: "drive",
+        profile: "default",
+      }),
+    );
+  });
+
+  it("校内网页卡片隐藏 example.com 通用占位入口，并保留常用平台与设施入口", async () => {
+    invoke.mockResolvedValue({
+      supported: true,
+      profiles: [{ id: "default", label: "默认账户" }],
+      sites: [
+        { id: "canvas", label: "Canvas", url: "https://oc.sjtu.edu.cn/" },
+        { id: "web", label: "网页", url: "https://example.com/" },
+      ],
+      states: [],
+      platform_scope: "macOS 14及以上",
+    });
+    render(<CampusWebView />);
+    await screen.findByText("Canvas");
+    expect(screen.queryByText("example.com")).toBeNull();
   });
 });

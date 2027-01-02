@@ -17,6 +17,7 @@ from sjtu_learning_assistant.campus_web import (
 )
 from sjtu_learning_assistant.campus_web_session import (
     CampusSessionCache,
+    default_sso_blocked,
     ja_auth_cookie_value,
     shared_sso_rows,
 )
@@ -343,3 +344,259 @@ def test_canvas_resume_sso_auto_continues_once_when_jaccount_cookie_present():
     namespace["_after_shared_session_sync"](stub)
     assert len(loaded_urls) == 2
     assert loaded_urls[-1] == "https://oc.sjtu.edu.cn/login/openid_connect"
+
+
+def test_disconnect_clears_sso_cookies_from_cache_and_blocks_shared_sso_fallback(tmp_path):
+    key = Fernet.generate_key()
+    cache = CampusSessionCache(tmp_path, "default", key_provider=lambda _: key)
+    sso = CampusSSOService(tmp_path)
+    try:
+        rows = [
+            {
+                "name": "JAAuthCookie",
+                "domain": "jaccount.sjtu.edu.cn",
+                "path": "/",
+                "value": "old-ja-before-disconnect",
+                "secure": True,
+                "http_only": True,
+                "expires": None,
+            },
+            {
+                "name": "canvas_session",
+                "domain": "oc.sjtu.edu.cn",
+                "path": "/",
+                "value": "keep-site-cookie",
+                "secure": True,
+                "http_only": True,
+                "expires": None,
+            },
+        ]
+        assert cache.save(rows)
+        assert sso.capture(rows, generation=sso.generation()) is True
+        assert sso.status()["connected"] is True
+
+        # Even before cache.clear_sso_cookies(), shared_sso_rows must never resurrect after disconnect
+        sso.disconnect()
+        gen = sso.generation()
+        assert default_sso_blocked(tmp_path, gen) is True
+        assert shared_sso_rows(tmp_path, "default", gen, cache=cache) == []
+
+        # clear_sso_cookies strips only jAccount SSO cookies while keeping site cookies
+        assert cache.clear_sso_cookies() is True
+        reloaded = cache.load()
+        assert ja_auth_cookie_value(reloaded) is None
+        assert any(r["name"] == "canvas_session" for r in reloaded)
+
+        # Re-enabling login without a fresh login still has no stale cookie to resurrect
+        sso.enable_login()
+        assert shared_sso_rows(tmp_path, "default", gen, cache=cache) == []
+    finally:
+        sso.close()
+
+
+def test_fresh_browser_login_at_current_generation_reenables_sso_while_stale_generation_is_rejected(tmp_path):
+    sso = CampusSSOService(tmp_path)
+    try:
+        old_cookie = [
+            {
+                "name": "JAAuthCookie",
+                "domain": "jaccount.sjtu.edu.cn",
+                "path": "/",
+                "value": "old-session",
+                "secure": True,
+                "http_only": True,
+                "expires": None,
+            }
+        ]
+        new_cookie = [dict(old_cookie[0], value="brand-new-browser-login")]
+        old_gen = sso.generation()
+        assert sso.capture(old_cookie, generation=old_gen) is True
+
+        # Simulate campus_web_clear / campus_sso_disconnect
+        sso.disconnect()
+        new_gen = sso.generation()
+        assert new_gen == old_gen + 1
+
+        # Unversioned and stale-generation captures remain rejected
+        assert sso.capture(new_cookie) is False
+        assert sso.capture(new_cookie, generation=None, allow_reenable=True) is False
+        assert sso.capture(new_cookie, generation=old_gen, allow_reenable=True) is False
+        assert sso.status()["connected"] is False
+
+        # Interactive fresh browser login at current generation re-enables CampusSSO cleanly
+        assert sso.capture(new_cookie, generation=new_gen, allow_reenable=True) is True
+        assert sso.status()["connected"] is True
+        assert ja_auth_cookie_value(shared_sso_rows(tmp_path, "default", new_gen)) == "brand-new-browser-login"
+    finally:
+        sso.close()
+
+
+def test_canvas_resume_sso_works_after_finished_canvas_connection_and_in_browser_tabs():
+    import ast
+    import time
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    source = Path(__file__).resolve().parents[1] / "sjtu_learning_assistant" / "campus_web_macos.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    browser_cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "CampusBrowser")
+    resume_fn = next(node for node in browser_cls.body if isinstance(node, ast.FunctionDef) and node.name == "resume_sso")
+    after_sync_fn = next(
+        node for node in browser_cls.body if isinstance(node, ast.FunctionDef) and node.name == "_after_shared_session_sync"
+    )
+
+    loaded_urls = []
+    reloads = []
+    fake_foundation = SimpleNamespace(
+        NSURL=SimpleNamespace(URLWithString_=lambda u: u),
+        NSURLRequest=SimpleNamespace(requestWithURL_=lambda u: u),
+    )
+    namespace = {
+        "SITES": SITES,
+        "urlsplit": urlsplit,
+        "time": time,
+        "Foundation": fake_foundation,
+    }
+    exec(compile(ast.Module(body=[resume_fn, after_sync_fn], type_ignores=[]), str(source), "exec"), namespace)
+
+    # 1. Active canvas_connection suppresses auto-SSO, finished canvas_connection allows it
+    canvas_view = SimpleNamespace(
+        URL=lambda: SimpleNamespace(absoluteString=lambda: "https://oc.sjtu.edu.cn/login/canvas"),
+        isLoading=lambda: False,
+        loadRequest_=lambda req: loaded_urls.append(req),
+        reload=lambda: reloads.append("reload"),
+    )
+    stub = SimpleNamespace(
+        web=canvas_view,
+        site="canvas",
+        is_tab=False,
+        phase="loaded",
+        auth="needs_login",
+        stopping=False,
+        clearing=False,
+        rpc_busy=False,
+        sso_revision=0,
+        sso_attempts={},
+        sso_last_attempt={},
+        canvas_private_navigation=False,
+        canvas_connection=SimpleNamespace(active=True),
+        known_ja_auth_cookie="valid-ja-cookie",
+        resume_sso=lambda view: namespace["resume_sso"](stub, view),
+    )
+    namespace["resume_sso"](stub, canvas_view)
+    assert loaded_urls == []
+
+    stub.canvas_connection = SimpleNamespace(active=False)
+    namespace["resume_sso"](stub, canvas_view)
+    assert loaded_urls == ["https://oc.sjtu.edu.cn/login/openid_connect"]
+
+    # 2. Built-in browser tab (is_tab=True) auto-continues Canvas and reloads jAccount on sync
+    loaded_urls.clear()
+    tab_view = SimpleNamespace(
+        URL=lambda: SimpleNamespace(absoluteString=lambda: "https://oc.sjtu.edu.cn/login/canvas"),
+        isLoading=lambda: False,
+        loadRequest_=lambda req: loaded_urls.append(req),
+        reload=lambda: reloads.append("tab-reload"),
+    )
+    tab_stub = SimpleNamespace(
+        web=tab_view,
+        site="tab_abc123",
+        is_tab=True,
+        phase="loaded",
+        auth="unknown",
+        stopping=False,
+        clearing=False,
+        rpc_busy=False,
+        sso_revision=0,
+        sso_attempts={},
+        sso_last_attempt={},
+        canvas_private_navigation=False,
+        canvas_connection=None,
+        known_ja_auth_cookie="valid-ja-cookie",
+        resume_sso=lambda view: namespace["resume_sso"](tab_stub, view),
+    )
+    namespace["resume_sso"](tab_stub, tab_view)
+    assert loaded_urls == ["https://oc.sjtu.edu.cn/login/openid_connect"]
+
+    tab_view.URL = lambda: SimpleNamespace(absoluteString=lambda: "https://jaccount.sjtu.edu.cn/jaccount/jalogin?sid=1")
+    tab_stub.phase = "authenticating"
+    namespace["_after_shared_session_sync"](tab_stub)
+    assert reloads == ["tab-reload"]
+
+
+def test_isolated_multi_context_disconnect_clear_and_relogin_lifecycle(tmp_path):
+    root = CampusWebService(tmp_path, supported=True, multi_context=True)
+    _, portal_proc = attach_running(root, "portal", "default")
+    _, canvas_proc = attach_running(root, "canvas", "default")
+    _, seat_proc = attach_running(root, "library_seat", "default")
+    root.activate("portal", "default")
+
+    sso = CampusSSOService(tmp_path)
+    try:
+        sso.capture(
+            [
+                {
+                    "name": "JAAuthCookie",
+                    "domain": "jaccount.sjtu.edu.cn",
+                    "path": "/",
+                    "value": "initial-ja",
+                    "secure": True,
+                    "http_only": True,
+                    "expires": None,
+                }
+            ],
+            generation=sso.generation(),
+        )
+        sso.disconnect()
+        gen = sso.generation()
+        res = root.sync_login_generation("default", gen, clear_sso_cookies=True)
+        assert res["updated"] == 3
+        for proc in (portal_proc, canvas_proc, seat_proc):
+            assert sent_messages(proc)[-1]["command"] == "sync_login_generation"
+            assert sent_messages(proc)[-1]["clear_sso_cookies"] is True
+            assert sent_messages(proc)[-1]["generation"] == gen
+
+        # Fresh login in portal broadcasts sync_session to canvas & library_seat
+        assert sso.capture(
+            [
+                {
+                    "name": "JAAuthCookie",
+                    "domain": "jaccount.sjtu.edu.cn",
+                    "path": "/",
+                    "value": "fresh-after-disconnect",
+                    "secure": True,
+                    "http_only": True,
+                    "expires": None,
+                }
+            ],
+            generation=gen,
+            allow_reenable=True,
+        )
+        portal_child = root.contexts[("default", "portal")]
+        portal_proc.stdout = io.StringIO(json.dumps({"type": "session_updated", "site": "portal"}) + "\n")
+        portal_child._read_events("default", portal_proc)
+        assert sent_messages(canvas_proc)[-1] == {"command": "sync_session", "site": "canvas"}
+        assert sent_messages(seat_proc)[-1] == {"command": "sync_session", "site": "library_seat"}
+    finally:
+        sso.close()
+
+
+def test_jaccount_authorize_reports_detached_presentation_when_mail_is_detached(tmp_path, monkeypatch):
+    from desktop_app import DesktopBridge
+
+    root = CampusWebService(tmp_path, supported=True, multi_context=True)
+    mail_child, _ = attach_running(root, "mail", "default", surface_mode="window", placement="detached")
+    mail_child.navigate = Mock(return_value={"status": "dispatched", "site": "mail", "profile": "default"})
+    fake_jaccount = SimpleNamespace(
+        check_authorization_entry=Mock(),
+        begin_authorization=Mock(return_value={"url": "https://jaccount.sjtu.edu.cn/oauth2/authorize?client_id=test"}),
+    )
+    bridge = DesktopBridge.__new__(DesktopBridge)
+    bridge._campus_browser = root
+    bridge._campus_service = lambda: root
+    bridge._jaccount_service = lambda: fake_jaccount
+
+    result = bridge._jaccount_authorize({})
+    assert result["site"] == "mail"
+    assert result["supported"] is True
+    assert result["presentation"] == "detached"

@@ -113,7 +113,7 @@ class CampusSSOService:
                     secure=True,http_only=True,expires=None,captured_at=captured))
         return rows if any(row['name'] == 'JAAuthCookie' for row in rows) else []
 
-    def capture(self, rows, *, generation=None):
+    def capture(self, rows, *, generation=None, allow_reenable=False):
         selected = {}
         if not isinstance(rows, list):
             raise CampusSSOError("校园登录状态无效。", "needs_login")
@@ -129,9 +129,9 @@ class CampusSSOService:
             data = self._read()
             if generation is not None and generation != data.get('generation', 0):
                 return False
-            if data.get("disabled"):
+            if data.get("disabled") and not (allow_reenable and generation is not None):
                 return False
-            if data.get("cookies") == selected:
+            if not data.get("disabled") and data.get("cookies") == selected:
                 return True
             if data.get("needs_login") and data.get("cookies", {}).get("JAAuthCookie") == selected["JAAuthCookie"]:
                 data["cookies"] = selected
