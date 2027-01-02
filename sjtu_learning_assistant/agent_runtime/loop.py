@@ -35,6 +35,7 @@ from .campus_loss_guard import CampusLossGuard
 from .tool_budget import ToolCatalog, DISCOVER
 from .official_intent import official_query_plan, OFFICIAL_QUERY_GUIDANCE
 from .knowledge_route import KnowledgeRoute, EXAM_QUESTION, PROJECT_QUESTION, course_query_hint, explicit_md_requested, explicit_md_filename
+from sjtu_learning_assistant.course_profile import course_profile_question, course_profile_section
 from .knowledge_evidence import ApplicationFacts, configuration_fact_question, assignment_subject, material_configuration_context, course_list_question, course_deadlines_question, material_course_query
 from .prefetch_budget import COURSE_CONTEXT_RESERVE, MAX_PREFETCH_TOOL_CHARS, fit_prefetch_result
 
@@ -891,7 +892,9 @@ class AgentLoop:
             self.system_prompt += "\n局部知识问题只读取相关命中上下文，不从头逐段通读整份长稿。read_status=ready表示正文读取成功，compilation_status=failed仅指旧稿尚未完成新版编译。已返回相关MD段落并核对原课件页时，应直接依据原页回答；next_offset不是必须继续阅读的指令。自动讲稿中的推导不得覆盖原课件。"
         if "browse_knowledge_wiki" in preset.allowed_tools and "browse_knowledge_wiki" in allowed_names:
             self.system_prompt += "\n课程知识优先浏览 browse_knowledge_wiki 的课程知识地图与概念页，按语义选择主题；无须把整句问题当关键词。再按 source_ids 调 read_compiled_knowledge 阅读原 MD 核实断言。Wiki 未生成时仍可按目录的文档ID读取MD，不能把无精确关键词命中当作无知识。文件目录不是正文；未实际读取正文不得声称已查证资料。"
-            self.system_prompt += "\nWiki page_id 优先使用准确学期课程范围内的 map、topics[].ref（topic:n），也可原样使用返回的32位标识；不可传 Markdown 链接路径。课程定位后系统会补读地图，按已返回的主题语义选择概念；概念后系统补读 source_ids 的原 MD。完成核验后及时作答；coverage=partial 时明确仅覆盖已完成资料。"
+            self.system_prompt += "\nWiki page_id 优先使用准确学期课程范围内的 map、profile、topics[].ref（topic:n），也可原样使用返回的32位标识；不可传 Markdown 链接路径。课程定位后系统会补读地图，按已返回的主题语义选择概念；概念后系统补读 source_ids 的原 MD。完成核验后及时作答；coverage=partial 时明确仅覆盖已完成资料。"
+        if "get_course_profile" in preset.allowed_tools and "get_course_profile" in allowed_names:
+            self.system_prompt += "\n查询课程基础信息（任课教师/助教姓名与邮箱、联系方式、办公室、答疑时间、上课时间与教室、考核方式与成绩占比、考勤/迟交/学术诚信/小组项目/课程群/教材等通用规则）时，优先直接调用 get_course_profile（或 browse_knowledge_wiki 的 page_id=profile），无须先做全量课件检索或翻找收件箱。严格依据返回字段与来源页码作答；返回中未载明的字段明确说明已扫描资料暂未载明，不得编造。同名跨学期课程返回 ambiguous 时先向用户澄清学期。"
         if "search_messages" in preset.allowed_tools:
             self.system_prompt += "\n邮件、公告、作业搜索默认涵盖本地历史归档。回答引用已读取消息的标题、来源和时间，并使用工具返回的 citation 作为 Markdown 链接打开本地详情；不编造引用，不自动外发整个邮箱。"
         self.system_prompt += "\n工具调用时的 content 只写简短执行说明；没有工具调用的 content 必须是面向用户的最终结果，不写自言自语的规划。局部索引异常不代表全库不可读，使用返回的有效文档ID读取MD，不能重复调用相同失败请求。进度问题优先 get_knowledge_status，不以课程数或目录数量猜编译进度。"
@@ -948,6 +951,13 @@ class AgentLoop:
             official = None
         if config_requested:
             campus = None
+        profile_query = (
+            not external_only
+            and not (app_help or config_requested or campus or official or material_query or progress_query or assignment_subject(text))
+            and course_profile_question(text)
+            and "get_course_profile" in self.preset.allowed_tools
+            and "get_course_profile" in self.tools.names
+        )
         if material_query:
             plans.append(('list_courses', {'query': material_query, 'limit': 50}))
             if material_configuration_context(text):
@@ -977,6 +987,8 @@ class AgentLoop:
             plans.append(('list_courses', {'limit': 50, **({'query': hint} if hint else {})}))
         elif progress_query and "get_knowledge_status" in self.preset.allowed_tools and "get_knowledge_status" in self.tools.names:
             plans.append(("get_knowledge_status", {}))
+        elif profile_query:
+            plans.append(("get_course_profile", {"query": text[:200], "section": course_profile_section(text)}))
         elif (not external_only and (re.search(r'课程|课件|学习|复习|知识|资料|讲义|大作业|考[试点嘛吗么]|作业|教材|笔记|wiki', text, re.I)
               or 'read_compiled_knowledge' in self.preset.allowed_tools and set(self.preset.allowed_tools).issubset({
                   'browse_knowledge_wiki', 'read_compiled_knowledge', 'list_courses', 'search_knowledge', 'read_course_file_text',
@@ -993,7 +1005,7 @@ class AgentLoop:
             plans.append(("get_material_tree", {"limit": 200}))
         if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
             plans.append(("get_deadlines", {"hours": 24 * (14 if course_deadlines_question(text) else 90), "limit": 30}))
-        if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
+        if not profile_query and not (app_help or config_requested or campus or official) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
             # 不支持模型工具调用时也按用户指定的来源和关键词读全库。
             # 引号内的原文优先，常见学习主题仅取用户实际写出的词。
             kinds = [kind for kind, markers in (
@@ -1081,6 +1093,27 @@ class AgentLoop:
                     for planned_name, planned_args in plans:
                         if planned_name == "browse_knowledge_wiki":
                             planned_args.update(term_id=course["term_id"], course_id=course["course_id"])
+                        elif planned_name == "get_course_profile":
+                            planned_args.update(term_id=course["term_id"], course_id=course["course_id"])
+                elif not located_courses and execution.result.get("next_offset") is None:
+                    from sjtu_learning_assistant.course_profile import _extract_course_hint_from_question, _match_course_score
+                    q_hint = _extract_course_hint_from_question(text) or text
+                    scored_courses = [
+                        (max(_match_course_score(text, item.get("name", ""), item.get("course_code") or ""),
+                             _match_course_score(q_hint, item.get("name", ""), item.get("course_code") or "")), item)
+                        for item in execution.result.get("items", [])
+                    ]
+                    scored_courses = [(s, item) for s, item in scored_courses if s > 0]
+                    if scored_courses:
+                        top = max(s for s, _ in scored_courses)
+                        best = [item for s, item in scored_courses if s == top]
+                        term_best = [item for item in best if item.get("term") and item["term"] in text]
+                        best = term_best or best
+                        if len(best) == 1:
+                            course = best[0]
+                            for planned_name, planned_args in plans:
+                                if planned_name == "get_course_profile":
+                                    planned_args.update(term_id=course["term_id"], course_id=course["course_id"])
             content, truncated = fit_prefetch_result(name, arguments, execution.result, tool_budget)
             if content is not None:
                 prefetch_chars += len(content) + len(_SYSTEM_PART_SEPARATOR)
@@ -2071,6 +2104,11 @@ class AgentLoop:
         def course_body_question(text, value, known_courses=()):
             from .knowledge_route import explicit_md_requested, study_plan_requested
             if study_plan_requested(text):
+                return False
+            if (course_profile_question(text) and "get_course_profile" in scoped_tools(value)
+                    and "get_course_profile" in getattr(self.tools, "names", frozenset())
+                    and not PROJECT_QUESTION.search(text) and not explicit_md_requested(text)
+                    and not EXAM_QUESTION.search(text)):
                 return False
             if value.kind not in {'local', 'default'} or not ({'read_compiled_knowledge', 'read_course_file_text'}
                     & set(scoped_tools(value)) & getattr(self.tools, 'names', frozenset())):

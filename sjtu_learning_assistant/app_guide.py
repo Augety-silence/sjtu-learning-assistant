@@ -253,6 +253,9 @@ def is_app_guide_question(text: str) -> bool:
         return False
     if _ARCHITECTURE.search(text):
         return True
+    from sjtu_learning_assistant.course_profile import course_profile_question
+    if course_profile_question(text) and not re.search(r"本应用|应用|软件|设置|配置|入口|路径|功能|怎么用|如何使用", text):
+        return False
     if re.search(r"作业|邮件|消息|公告", text) and not re.search(r"在哪|哪里|哪儿|入口|路径|提交|配置|筛选|搜索|怎么用|如何使用|打开", text):
         return False
     return bool(_FEATURE.search(text) and _HELP.search(text))

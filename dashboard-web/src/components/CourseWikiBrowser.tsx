@@ -470,6 +470,25 @@ export function CourseWikiBrowser({
         append: false,
       });
   };
+  const openProfile = (course: CourseWikiCourse) => {
+    void read({
+      course,
+      id: "profile",
+      title: `${course.course} · 课程基础信息`,
+      offset: 0,
+      append: false,
+    });
+  };
+  const selectedCourse =
+    selectedCourseId && visibleCourses.length === 1 ? visibleCourses[0] : null;
+  const selectedProfile = selectedCourse?.profile;
+  const hasSelectedProfileData = Boolean(
+    selectedProfile &&
+      (selectedProfile.contacts.length ||
+        selectedProfile.schedule_and_location.length ||
+        selectedProfile.grading.length ||
+        selectedProfile.rules.length),
+  );
   const pageTopics = page?.topics ?? [];
   const courseTopics = open?.course.topics ?? [];
   const topics: CourseWikiTopic[] =
@@ -620,6 +639,66 @@ export function CourseWikiBrowser({
                 </Button>
               )}
             </div>
+          )}
+          {selectedCourse && hasSelectedProfileData && selectedProfile && (
+            <section className="wiki-course-profile" aria-label="课程基础信息">
+              <div className="wiki-course-profile-head">
+                <h3>{selectedCourse.course} · 课程基础信息</h3>
+                <button
+                  type="button"
+                  className="wiki-profile-full-link"
+                  onClick={() => openProfile(selectedCourse)}
+                >
+                  查看完整档案
+                </button>
+              </div>
+              <dl className="wiki-course-profile-grid">
+                {!!selectedProfile.contacts.length && (
+                  <div className="wiki-course-profile-row">
+                    <dt>教师 / 助教</dt>
+                    <dd>
+                      {selectedProfile.contacts.slice(0, 4).map((c, idx) => (
+                        <span
+                          key={`${c.role}-${c.name}-${idx}`}
+                          className="wiki-profile-chip"
+                        >
+                          {c.role === "ta" ? "助教" : "教师"}
+                          {c.name ? ` ${c.name}` : ""}
+                          {c.emails.length ? ` · ${c.emails.join(" / ")}` : ""}
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                )}
+                {!!selectedProfile.schedule_and_location.length && (
+                  <div className="wiki-course-profile-row">
+                    <dt>时间与教室</dt>
+                    <dd>
+                      {selectedProfile.schedule_and_location
+                        .slice(0, 2)
+                        .join("；")}
+                    </dd>
+                  </div>
+                )}
+                {!!selectedProfile.grading.length && (
+                  <div className="wiki-course-profile-row">
+                    <dt>考核方式</dt>
+                    <dd>{selectedProfile.grading[0]}</dd>
+                  </div>
+                )}
+                {!!selectedProfile.rules.length && (
+                  <div className="wiki-course-profile-row">
+                    <dt>课程规则</dt>
+                    <dd>
+                      {selectedProfile.rules
+                        .slice(0, 2)
+                        .map((r) => `${r.category_label}：${r.summary}`)
+                        .join("；")}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </section>
           )}
           <div className="wiki-catalog-heading">
             <h2>本学期知识点</h2>
@@ -838,17 +917,27 @@ export function CourseWikiBrowser({
                 />
               )}
             </div>
-            {!sourceId && !!topics.length && (
+            {!sourceId && (!!topics.length || open.id === "profile") && (
               <aside className="wiki-reader-aside">
+                {open.course.page_id && (
+                  <button
+                    type="button"
+                    className="wiki-map-link"
+                    aria-current={
+                      open.id === open.course.page_id ? "page" : undefined
+                    }
+                    onClick={() => overview(open.course)}
+                  >
+                    课程概览
+                  </button>
+                )}
                 <button
                   type="button"
                   className="wiki-map-link"
-                  aria-current={
-                    open.id === open.course.page_id ? "page" : undefined
-                  }
-                  onClick={() => overview(open.course)}
+                  aria-current={open.id === "profile" ? "page" : undefined}
+                  onClick={() => openProfile(open.course)}
                 >
-                  课程概览
+                  课程基础信息
                 </button>
                 <nav
                   ref={navigation}

@@ -55,6 +55,54 @@
 .wiki-meter { background: color-mix(in srgb, var(--cover) 12%, var(--wiki-edge)); overflow: hidden; }
 .wiki-meter span { background: var(--cover); }
 .wiki-unpublished { margin-top: 10px; gap: 4px 16px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.wiki-course-profile {
+  margin-top: 18px;
+  padding: 14px 0 6px;
+  border-top: 1px solid var(--wiki-edge);
+  border-bottom: 1px solid var(--wiki-edge);
+}
+.wiki-course-profile-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.wiki-course-profile-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 640;
+  color: var(--v2-ink);
+}
+:root[data-ui-release="2"] .wiki-profile-full-link {
+  border: 0;
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--ai-source-link, var(--v2-accent));
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+:root[data-ui-release="2"] .wiki-profile-full-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.wiki-course-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 8px 20px;
+  margin: 0;
+}
+.wiki-course-profile-row { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-bottom: 8px; }
+.wiki-course-profile-row dt { font-size: 11.5px; font-weight: 600; color: var(--v2-muted); letter-spacing: .01em; }
+.wiki-course-profile-row dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--v2-ink);
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.wiki-profile-chip { white-space: normal; }
 .wiki-catalog-heading { margin: 28px 0 12px; }
 .wiki-controls { min-width: 0; max-width: 100%; }
 :root[data-ui-release="2"] .wiki-controls select { max-width: 210px; font-size: 13px; border-radius: 9px; }

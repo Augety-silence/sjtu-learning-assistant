@@ -24,7 +24,7 @@ def main():
     args = parser.parse_args()
     allowed = {
         "list_compiled_knowledge", "get_knowledge_status", "search_compiled_knowledge",
-        "read_compiled_knowledge", "browse_knowledge_wiki",
+        "read_compiled_knowledge", "browse_knowledge_wiki", "get_course_profile",
     }
     forbidden = ("search_messages", "native_calendar_save", "propose_file_change", "list_workspace_files")
     with tempfile.TemporaryDirectory(prefix="sjtu-knowledge-mcp-") as directory:

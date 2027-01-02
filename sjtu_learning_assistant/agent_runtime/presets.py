@@ -46,6 +46,7 @@ KNOWN_TOOLS = frozenset(
         "search_compiled_knowledge",
         "read_compiled_knowledge",
         "browse_knowledge_wiki",
+        "get_course_profile",
         "get_knowledge_status",
         "list_workspace_files",
         "read_workspace_file",

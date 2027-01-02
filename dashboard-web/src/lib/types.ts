@@ -710,6 +710,29 @@ export interface UserMemoryStatus {
   total: number;
   schema_version: number;
 }
+export interface CourseWikiProfileContact {
+  role: string;
+  name: string;
+  emails: string[];
+  office?: string;
+  office_hours?: string;
+}
+export interface CourseWikiProfileRule {
+  category: string;
+  category_label: string;
+  summary: string;
+}
+export interface CourseWikiProfile {
+  contract?: string;
+  course_key?: string;
+  contacts: CourseWikiProfileContact[];
+  classrooms: string[];
+  schedule_and_location: string[];
+  grading: string[];
+  rules: CourseWikiProfileRule[];
+  course_info?: Record<string, string>;
+  sources_scanned_count?: number;
+}
 export interface CourseWikiCourse {
   id: string;
   term: string;
@@ -718,6 +741,8 @@ export interface CourseWikiCourse {
   course_id: string;
   status: string;
   page_id: string | null;
+  profile_ref?: string;
+  profile?: CourseWikiProfile;
   topics: CourseWikiTopic[];
   fallback_reason?: string;
   document_count: number;

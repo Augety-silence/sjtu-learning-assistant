@@ -102,6 +102,7 @@ class KnowledgeRoute:
         self.md_filename_query = ''
         self.md_filename_candidates = {}
         self.md_course_queries = set()
+        self.profile_reads = {}
 
     def bind_target(self, question):
         self.target_question = question
@@ -656,7 +657,14 @@ class KnowledgeRoute:
                 self.courses[scope] = item
                 if isinstance(args.get('query'), str) and args['query'].strip():
                     self.course_queries.setdefault(scope, set()).add(args['query'].strip())
+        elif name == "get_course_profile":
+            if result.get("status") == "ready" and result.get("course_key"):
+                self.profile_reads[result["course_key"]] = result
         elif name == "browse_knowledge_wiki":
+            if args.get("page_id") == "profile" and result.get("page_kind") == "course_profile":
+                scope = (result.get("term_id"), result.get("course_id"))
+                self.profile_reads[scope] = result
+                return
             if not args.get("page_id"):
                 for item in result.get("items", []):
                     scope = (item.get("term_id"), item.get("course_id"))
@@ -806,6 +814,10 @@ class KnowledgeRoute:
             raise AgentToolError("先定位学期和课程，读取 Wiki 地图及相关概念，再按概念 source_ids 核验 MD。", category="knowledge_route", retryable=True)
         if name == "browse_knowledge_wiki" and args.get("page_id"):
             identity = args["page_id"]
+            if identity == "profile":
+                if not all(scope) or ("list_courses" in self.available and scope not in self.courses and scope not in self.catalogs):
+                    raise AgentToolError("读取课程基础信息档案需指定准确的 term_id 和 course_id，或直接使用 get_course_profile。", category="knowledge_route", retryable=True)
+                return
             if identity == "map" or isinstance(identity, str) and identity.startswith("topic:"):
                 catalog = self.catalogs.get(scope)
                 if not catalog or scope not in self.located:
@@ -877,6 +889,11 @@ class KnowledgeRoute:
                     return '本轮原始 MD 与 Wiki 学期课程不一致，不能拼接作答。'
             return ''
         if self.project_message_ready():
+            return ''
+        from sjtu_learning_assistant.course_profile import course_profile_question
+        if (self.profile_reads and course_profile_question(self.target_question)
+                and not self.project_question() and not explicit_md_requested(self.target_question)
+                and not EXAM_QUESTION.search(self.target_question) and not self.sources):
             return ''
         if self.target_question and not self.reads:
             return '本轮尚未读取原始 MD 或课程文件正文，未核实最新问题对应课程；旧课程、目录或历史助手回答不能代替当前来源。'

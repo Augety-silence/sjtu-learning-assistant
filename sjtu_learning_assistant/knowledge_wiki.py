@@ -2073,6 +2073,14 @@ class CourseWiki:
                             earliest_retry = min(earliest_retry, parsed) if earliest_retry else parsed
                     except (ValueError, TypeError):
                         pass
+        if not cancelled() and (counts["built"] > 0 or counts["cached"] > 0):
+            try:
+                from sjtu_learning_assistant.course_profile import CourseProfileStore
+                CourseProfileStore(self.knowledge, output_root=self.root).refresh_all(
+                    only_course_key=only, cancelled=cancelled,
+                )
+            except (CompiledKnowledgeError, UnicodeError, OSError):
+                pass
         counts.update(self._publication_counts(groups, state, catalog_complete))
         counts["status"] = ("paused" if cancelled() else "complete" if catalog_complete
                             and counts["completed_courses"] == counts["total_courses"]
@@ -2301,7 +2309,7 @@ class CourseWiki:
         terms = tuple(dict.fromkeys(term.casefold() for term in re.split(r"[\s,，、;；|]+", query.strip()) if term))
         if len(terms) > 10:
             raise CompiledKnowledgeError("Wiki 搜索关键词过多。")
-        if type(page_id) is not str or (page_id and not re.fullmatch(r"[0-9a-f]{32}|map|topic:[1-9][0-9]{0,3}", page_id)):
+        if type(page_id) is not str or (page_id and not re.fullmatch(r"[0-9a-f]{32}|map|profile|topic:[1-9][0-9]{0,3}", page_id)):
             raise CompiledKnowledgeError("Wiki 页面标识无效。")
         try:
             if type(term_id) is not str or type(course_id) is not str:
@@ -2372,6 +2380,56 @@ class CourseWiki:
         groups = self._snapshot((catalog[0], documents, issues, catalog[3]), allow_partial=True)
         catalog_complete = not issues and not catalog[3]
         cloud_restored_sync = self._has_cloud_restored_sync_manifest()
+        if page_id == "profile":
+            from sjtu_learning_assistant.course_profile import CourseProfileStore
+            profile_store = CourseProfileStore(self.knowledge, output_root=self.root)
+            profile = profile_store.get_profile_for_group(term_id=term_id, course_id=course_id, catalog=catalog)
+            if profile is None:
+                raise CompiledKnowledgeError("未找到该课程的基础信息档案。")
+            body = profile.get("summary_markdown") or ""
+            end = min(offset + max_chars, len(body))
+            source_ids = list(dict.fromkeys(
+                s["document_id"] for s in profile.get("sources_scanned", []) if s.get("document_id")
+            ))
+            return {
+                "id": "profile",
+                "requested_page": "profile",
+                "page_kind": "course_profile",
+                "title": f"{profile['course']} · 课程基础信息",
+                "text": body[offset:end],
+                "offset": offset,
+                "next_offset": end if end < len(body) else None,
+                "total_chars": len(body),
+                "source_ids": source_ids,
+                "citation": profile.get("markdown_path") or f"Wiki/{profile['term']}/{profile['course']}/course-profile.md",
+                "content_sha256": _hash(body),
+                "term_id": profile["term_id"],
+                "course_id": profile["course_id"],
+                "status": "completed",
+                "topics": [],
+                "topic_offset": 0,
+                "total_topics": 0,
+                "next_topic_offset": None,
+                "truncated": end < len(body),
+                "profile": {
+                    "contract": profile.get("contract"),
+                    "course_code": profile.get("course_code", ""),
+                    "contacts": profile.get("contacts", []),
+                    "schedule_and_location": profile.get("schedule_and_location", []),
+                    "grading": profile.get("grading", []),
+                    "rules": profile.get("rules", []),
+                    "course_info": profile.get("course_info", {}),
+                    "sources_scanned": profile.get("sources_scanned", []),
+                    "coverage_note": profile.get("coverage_note", ""),
+                },
+            }
+        profile_summaries: dict[str, dict] = {}
+        if not page_id and (include_topics == "all" or course_id):
+            try:
+                from sjtu_learning_assistant.course_profile import CourseProfileStore
+                profile_summaries = CourseProfileStore(self.knowledge, output_root=self.root).directory_summaries(catalog)
+            except (CompiledKnowledgeError, OSError, UnicodeError):
+                profile_summaries = {}
         items = []
         for group in groups:
             if (term_id and group["term_id"] != term_id) or (course_id and group["course_id"] != course_id):
@@ -2442,20 +2500,24 @@ class CourseWiki:
                               *(alias for page in pages for alias in page["aliases"])]
                     if not any(term in field.casefold() for term in terms for field in fields):
                         continue
-                items.append({"id": group["id"], "term": group["term"], "course": group["course"],
+                item_row = {"id": group["id"], "term": group["term"], "course": group["course"],
                               "term_id": group["term_id"], "course_id": group["course_id"], "status": status,
                               "build_status": "pending" if record.get("fingerprint") != group["fingerprint"] else record.get("build_status", record.get("status", "pending")),
                               "fallback_reason": fallback_reason, "stale": fallback_reason == "wiki_stale",
                               "error_category": record.get("error_category"), "next_retry_at": record.get("retry_at"),
                               "page_id": pages[0]["id"] if pages else None,
                               "map_ref": "map" if pages else None,
+                              "profile_ref": "profile",
                               "topics": [{"id": page["id"], "ref": f"topic:{number}", "title": page["title"], "aliases": page["aliases"]} for number, page in enumerate(pages[1:] if include_topics == "all" else pages[1:7], 1)],
                               "total_topics": max(0, len(pages) - 1),
                               "documents": group["documents"][:6], "document_count": len(group["documents"]),
                               "compiled_count": len(group["ready"]), "published_count": published_count,
                               "error": record.get("error", "") if type(record) is dict else "", "more_documents": len(group["documents"]) > 6,
                               "coverage": "complete" if catalog_complete and status == "completed" and published_count == len(group["documents"]) else "partial",
-                              "more_topics": include_topics != "all" and len(pages) > 7})
+                              "more_topics": include_topics != "all" and len(pages) > 7}
+                if group["id"] in profile_summaries:
+                    item_row["profile"] = profile_summaries[group["id"]]
+                items.append(item_row)
         if page_id:
             raise CompiledKnowledgeError("Wiki 页面未完成、已过时或不可用，请读取原始 MD。")
         end = min(offset + limit, len(items))

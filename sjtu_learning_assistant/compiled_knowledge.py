@@ -460,6 +460,11 @@ class CompiledKnowledge:
         from sjtu_learning_assistant.knowledge_wiki import CourseWiki
         return CourseWiki(self).browse(**arguments)
 
+    @scoped_reads
+    def course_profile(self, **arguments) -> dict[str, Any]:
+        from sjtu_learning_assistant.course_profile import CourseProfileStore
+        return CourseProfileStore(self).lookup(**arguments)
+
     def _text(self, source: dict, document: dict) -> str:
         try:
             return _read_bytes(_safe(Path(source["root"]), document["relative_path"]), MAX_DOCUMENT_BYTES).decode("utf-8-sig")

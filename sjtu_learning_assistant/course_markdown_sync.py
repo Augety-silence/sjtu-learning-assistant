@@ -61,6 +61,7 @@ class CourseMarkdownSync:
                  compiler_factory: Callable = DocumentCompiler,
                  wiki_rebuilder: Callable | None = None, wiki_progress: bool = False,
                  wiki_recover: Callable | None = None, foundation_ready: Callable | None = None,
+                 profile_rebuilder: Callable | None = None,
                  max_documents_per_cycle: int = 0, slice_calls: int = 0, workers: int = 1,
                  review_percent: int = 100, parallel_batches: int = 1, auto_recovery: bool = False,
                  static_pptx_policy: bool = False, deterministic_diagnostics: bool = False,
@@ -74,6 +75,7 @@ class CourseMarkdownSync:
         self.wiki_rebuilder = wiki_rebuilder
         self.wiki_recover = wiki_recover
         self.foundation_ready = foundation_ready
+        self.profile_rebuilder = profile_rebuilder
         self.wiki_progress = wiki_progress
         self.now_provider = now_provider
         self.max_documents_per_cycle = max(0, int(max_documents_per_cycle))
@@ -671,6 +673,12 @@ class CourseMarkdownSync:
                 failed += 1
                 issues.append((relative + "：" if relative else "") + "本地正文提取失败；现有文件保留。")
             self._set(text_ready=text_ready, failed=failed, issues=issues[:20])
+        # 本地扫描完成后即刷新通用课程基础信息档案（无须等待 AI 总结或全量 Wiki 完成）。
+        if self.profile_rebuilder is not None and not self._stop.is_set() and not self._cancel.is_set():
+            try:
+                self.profile_rebuilder(cancelled=lambda: self._stop.is_set() or self._cancel.is_set())
+            except Exception:
+                pass
         # 基础正文转换无需 AI；配置缺失不应挡住所有本地 MD。
         if not settings.ai_enabled or not settings.ai_key_saved:
             for item in state['items'].values():

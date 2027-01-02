@@ -36,6 +36,60 @@ def fit_prefetch_result(name: str, arguments: dict, result: dict, char_budget: i
     if fits(content):
         return content, False
 
+    if name == "get_course_profile" and result.get("status") == "ready":
+        slim: dict[str, Any] = {
+            key: result[key]
+            for key in ("status", "term", "term_id", "course", "course_id", "course_code")
+            if key in result
+        }
+        if isinstance(result.get("contacts"), list):
+            slim["contacts"] = [
+                {
+                    k: v for k, v in {
+                        "role": c.get("role"),
+                        "name": c.get("name"),
+                        "emails": c.get("emails"),
+                        "phones": c.get("phones") or None,
+                        "office": c.get("office") or None,
+                        "office_hours": c.get("office_hours") or None,
+                        "sources": [
+                            f"{ev.get('source', '')}" + (f" p.{ev['page']}" if ev.get("page") else "")
+                            for ev in (c.get("evidence") or [])[:2]
+                        ],
+                    }.items() if v
+                }
+                for c in result["contacts"][:8] if isinstance(c, dict)
+            ]
+        if isinstance(result.get("schedule_and_location"), list):
+            slim["schedule_and_location"] = [
+                {
+                    "summary": s.get("summary", "")[:160],
+                    **({"classroom": s["classroom"]} if s.get("classroom") else {}),
+                    "source": (s.get("evidence") or [{}])[0].get("source", ""),
+                }
+                for s in result["schedule_and_location"][:6] if isinstance(s, dict)
+            ]
+        if isinstance(result.get("grading"), list):
+            slim["grading"] = [
+                {
+                    "summary": g.get("summary", "")[:220],
+                    "source": (g.get("evidence") or [{}])[0].get("source", ""),
+                }
+                for g in result["grading"][:5] if isinstance(g, dict)
+            ]
+        if isinstance(result.get("rules"), list):
+            slim["rules"] = [
+                {
+                    "category": r.get("category_label") or r.get("category", ""),
+                    "summary": r.get("summary", "")[:160],
+                }
+                for r in result["rules"][:8] if isinstance(r, dict)
+            ]
+        slim["context_truncated"] = True
+        slim_content = encode({"tool": name, "arguments": arguments, "result": slim})
+        if fits(slim_content):
+            return slim_content, True
+
     compact = {key: _compact(value) for key, value in result.items() if key not in {"items", "text"}}
     compact.update(context_truncated=True, context_note="仅保留部分结果；按课程范围或分页继续查询。")
     items = result.get("items")

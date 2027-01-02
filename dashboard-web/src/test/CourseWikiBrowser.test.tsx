@@ -594,3 +594,73 @@ it("云端恢复后已发布来源数高于本地目录文档数时进度条截�
   ) as HTMLElement | null;
   expect(meterFill?.style.width).toBe("100%");
 });
+
+it("选中课程后立即展示课程基础信息，并可打开完整课程档案页", async () => {
+  const courseWithProfile: CourseWikiCourse = {
+    ...course,
+    course: "市场调研分析",
+    profile_ref: "profile",
+    profile: {
+      contacts: [
+        {
+          role: "instructor",
+          name: "史正煜",
+          emails: ["zyshi05@sjtu.edu.cn"],
+        },
+        {
+          role: "ta",
+          name: "任雯琦",
+          emails: ["28461937yddbnj@sjtu.edu.cn"],
+        },
+      ],
+      classrooms: ["上院508"],
+      schedule_and_location: ["周五 6-8节 上院508"],
+      grading: ["个人评估 50%；小组项目 50%"],
+      rules: [
+        {
+          category: "communication",
+          category_label: "课程平台与沟通渠道",
+          summary: "微信群入群密码：2026",
+        },
+      ],
+    },
+  };
+  mock.mockImplementation(async (payload) => {
+    if (payload?.page_id === "profile") {
+      const profileText =
+        "# 市场调研分析 · 课程基础信息\n\nzyshi05@sjtu.edu.cn";
+      return {
+        ...page,
+        id: "profile",
+        title: "市场调研分析 · 课程基础信息",
+        text: profileText,
+        total_chars: Array.from(profileText).length,
+        status: "completed",
+      } as never;
+    }
+    return (
+      payload?.page_id
+        ? { ...page, id: payload.page_id }
+        : { ...directory, items: [courseWithProfile] }
+    ) as never;
+  });
+
+  render(<CourseWikiBrowser />);
+  fireEvent.change(
+    await screen.findByRole("combobox", { name: "筛选 Wiki 课程" }),
+    {
+      target: { value: courseWithProfile.id },
+    },
+  );
+  const profileSection = await screen.findByRole("region", {
+    name: "课程基础信息",
+  });
+  expect(profileSection.textContent).toContain("zyshi05@sjtu.edu.cn");
+  expect(profileSection.textContent).toContain("个人评估 50%；小组项目 50%");
+  fireEvent.click(
+    within(profileSection).getByRole("button", { name: "查看完整档案" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(/zyshi05@sjtu\.edu\.cn/);
+  expect(mock.mock.calls.at(-1)?.[0]?.page_id).toBe("profile");
+});

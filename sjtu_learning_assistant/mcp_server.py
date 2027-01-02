@@ -31,7 +31,7 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset(
 SERVER_NAME = "sjtu-learning-assistant"
 KNOWLEDGE_TOOLS = (
     "list_compiled_knowledge", "get_knowledge_status", "search_compiled_knowledge",
-    "read_compiled_knowledge", "browse_knowledge_wiki",
+    "read_compiled_knowledge", "browse_knowledge_wiki", "get_course_profile",
 )
 
 _PARSE_ERROR = -32700

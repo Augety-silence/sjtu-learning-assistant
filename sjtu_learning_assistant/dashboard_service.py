@@ -4972,6 +4972,13 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
         except CompiledKnowledgeError as exc:
             raise DashboardError(str(exc)) from None
 
+    def compiled_knowledge_course_profile(self, **arguments) -> dict[str, Any]:
+        """Read structured course basic info profile (contacts, classroom, grading, rules)."""
+        try:
+            return self._compiled_knowledge_service().course_profile(**arguments)
+        except CompiledKnowledgeError as exc:
+            raise DashboardError(str(exc)) from None
+
     def compiled_knowledge_open(self, source_id: object, document_id: object = "") -> dict[str, str]:
         try:
             path = self._compiled_knowledge_service().open_path(source_id, document_id)
@@ -5061,6 +5068,7 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                 interval=300,
                 wiki_rebuilder=self._rebuild_course_wiki, wiki_progress=True, wiki_recover=self._recover_course_wiki,
                 foundation_ready=self._local_foundation_ready,
+                profile_rebuilder=self._refresh_course_profiles,
                 max_documents_per_cycle=10, slice_calls=2, workers=6,
                 review_percent=REVIEW_SAMPLE_PERCENT, parallel_batches=SUMMARY_PARALLEL_BATCHES,
                 auto_recovery=True, static_pptx_policy=True, deterministic_diagnostics=True,
@@ -5229,6 +5237,10 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
                 if normalized == target or normalized.resolve() == resolved_target:
                     return True
         return False
+
+    def _refresh_course_profiles(self, *, cancelled: Callable = lambda: False) -> dict:
+        from .course_profile import CourseProfileStore
+        return CourseProfileStore(self._compiled_knowledge_service()).refresh_all(cancelled=cancelled)
 
     def _recover_course_wiki(self, *, cancelled: Callable) -> dict:
         from .knowledge_wiki import CourseWiki
