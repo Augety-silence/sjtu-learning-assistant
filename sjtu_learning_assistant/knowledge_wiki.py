@@ -440,7 +440,8 @@ class CourseWiki:
         cache = current_read_cache()
         if cache is not None:
             try:
-                source_hash = cache.fingerprint(original, 100 * 1024**2)["sha256"]
+                max_source = 1024 * 1024**2 if "oversize_pptx_text_only" in (item.get("skipped_parts") or []) else 100 * 1024**2
+                source_hash = cache.fingerprint(original, max_source)["sha256"]
             except ValueError as exc:
                 raise CompiledKnowledgeError(str(exc)) from None
         else:

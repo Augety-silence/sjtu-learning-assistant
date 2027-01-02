@@ -127,17 +127,17 @@ export function V2Sync({
         >
           <div className="v2-sync">
             <h2>学习数据同步</h2>
-            <p>Canvas 所有学期课程、作业、资料与邮件</p>
+            <p>Canvas 课程、作业、资料与校内邮件</p>
             <div className="v2-sync-automatic">
               <span className="v2-badge">
-                {automation?.enabled ? "自动同步已启用" : "自动同步"}
+                {automation?.enabled ? "自动同步已启用" : "手动同步"}
               </span>
               <span>
                 {automation
                   ? automation.enabled && automation.interval_seconds
-                    ? `每 ${automation.interval_seconds / 60} 分钟同步一次`
-                    : "定时任务未运行"
-                  : "定时同步状态暂不可用"}
+                    ? `每 ${automation.interval_seconds / 60} 分钟自动同步`
+                    : "暂未开启自动同步"
+                  : "自动同步状态读取中"}
               </span>
             </div>
             <div className="v2-sync-status">

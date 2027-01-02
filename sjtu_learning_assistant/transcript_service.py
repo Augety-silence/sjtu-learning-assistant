@@ -3491,7 +3491,14 @@ class TranscriptService(TranscriptArtifactsMixin):
                             "timeout", "network", "connection", "response_format",
                         )
                     )
-                    if not needs_auto_reset:
+                    needs_content_recovery = (
+                        self.notes_auto_recovery and notes.get("status") == "pending"
+                        and notes.get("error_code") == "validation"
+                        and bool(notes.get("auto_paused"))
+                        and not notes.get("content_recovery")
+                        and int(notes.get("attempts") or 0) < 8
+                    )
+                    if not needs_auto_reset and not needs_content_recovery:
                         if self.notes_auto_recovery and notes.get("fingerprint") == fingerprint and notes.get("auto_paused"):
                             continue
                         retry = _parse_time(notes.get("retry_after"))
@@ -3559,6 +3566,14 @@ class TranscriptService(TranscriptArtifactsMixin):
                     if (self.notes_auto_recovery and notes.get('status') == 'pending' and notes.get('auto_recovery_version') != AUTO_RECOVERY_VERSION
                             and notes.get('error_code') in ('task_error', 'validation', 'schema', 'format', 'timeout', 'network', 'connection', 'response_format')):
                         notes.update(auto_recovery_version=AUTO_RECOVERY_VERSION, attempts=0, retry_after=None)
+                        notes.pop('auto_paused', None)
+                        self._write_json(directory / 'manifest.json', manifest)
+                    if (self.notes_auto_recovery and notes.get('status') == 'pending'
+                            and notes.get('error_code') == 'validation'
+                            and bool(notes.get('auto_paused'))
+                            and not notes.get('content_recovery')
+                            and int(notes.get('attempts') or 0) < 8):
+                        notes.update(content_recovery=True, recovery_epoch=int(notes.get('recovery_epoch') or 0) + 1, retry_after=None)
                         notes.pop('auto_paused', None)
                         self._write_json(directory / 'manifest.json', manifest)
                     if self.notes_auto_recovery and notes.get('fingerprint') == fingerprint and notes.get('auto_paused'):

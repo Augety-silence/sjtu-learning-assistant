@@ -5342,7 +5342,10 @@ class DashboardService(KnowledgeProgressMixin, UserMemoryService):
             "automatic": settings.course_markdown_enabled,
             "ai_ready": settings.ai_enabled and settings.ai_key_saved,
             "ai_model": settings.ai_model,
-            "recoveries": [row for row in live.get('issue_items', []) if row.get('last_recovery')],
+            "recoveries": [
+                row for row in live.get('issue_items', [])
+                if (row.get('last_recovery') or {}).get('status') in ('submitting', 'queued', 'running')
+            ],
             "current": {key: live.get(key) for key in ("status", "phase", "current_file")},
             "updated_at": self.now().isoformat(),
         }

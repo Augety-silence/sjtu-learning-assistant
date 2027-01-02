@@ -877,8 +877,19 @@ export interface MarkdownProgressGroup {
   unavailable?: number;
   ai_completed: number;
   ai_failed: number;
+  ai_retrying?: number;
   issues: { name: string; code: string }[];
   truncated: boolean;
+  tracked?: {
+    total: number;
+    completed: number;
+    pending: number;
+    failed: number;
+    ai_completed: number;
+    ai_failed: number;
+    ai_retrying?: number;
+    issues?: { name: string; code: string }[];
+  };
   inventory?: {
     downloaded_records: number;
     local_originals: number;

@@ -1,4 +1,4 @@
-import { Activity, X } from "lucide-react";
+import { Activity, LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
@@ -8,20 +8,6 @@ import type {
   MarkdownSyncProgressState,
 } from "@/lib/types";
 import { uiClock } from "@/lib/uiClock";
-import { CourseRecoveryProgress } from "./CourseRecoveryProgress";
-
-const reasons: Record<string, string> = {
-  timeout: "请求超时",
-  network: "网络异常",
-  rate_limit: "接口限流",
-  credential: "检查 AI 凭据",
-  manifest: "检查同步记录",
-  source: "来源不可用",
-  conversion: "基础转换失败",
-  ai_validation: "总结未通过校验",
-  response_format: "模型响应格式异常",
-  user_modified: "已保留人工修改",
-};
 
 const originalLabels = {
   local: "本地已保留",
@@ -60,6 +46,7 @@ const dependencyLabels: Record<string, string> = {
   space_available: "释放存储空间",
   manual_review: "人工检查",
 };
+
 function materialLabel(
   labels: Record<string, string>,
   key: string,
@@ -127,93 +114,99 @@ function MaterialStates({
 }
 
 function ProgressRow({
-  name,
+  kind,
   group,
+  aiReady,
 }: {
-  name: string;
+  kind: "courses" | "transcripts";
   group: MarkdownProgressGroup;
+  aiReady: boolean;
 }) {
+  const isCourses = kind === "courses";
+  const label = isCourses ? "课件文本" : "课堂字幕";
+  const unit = isCourses ? "份" : "节";
+  const source =
+    isCourses && group.tracked && group.tracked.total > 0
+      ? group.tracked
+      : group;
+  const unavailable = isCourses ? 0 : (group.unavailable ?? 0);
+  const effectiveTotal = isCourses
+    ? source.total
+    : Math.max(0, source.total - unavailable);
+  const completed = Math.min(source.completed, effectiveTotal);
+  const pending = Math.max(0, source.pending);
+  const failed = Math.max(0, source.failed);
+  const aiCompleted = Math.min(source.ai_completed, effectiveTotal);
+  const allReady =
+    effectiveTotal > 0 &&
+    completed >= effectiveTotal &&
+    pending === 0 &&
+    failed === 0;
+  const statusLabel =
+    effectiveTotal === 0
+      ? isCourses
+        ? "暂无已下载课件"
+        : unavailable > 0
+          ? "暂无可用字幕"
+          : "暂无已保存字幕"
+      : allReady
+        ? "已全部就绪"
+        : pending > 0
+          ? "后台整理中"
+          : "自动维护中";
+
   return (
-    <section className="markdown-progress-row" aria-label={name}>
+    <section className="markdown-progress-row" aria-label={label}>
       <div className="markdown-progress-heading">
-        <h3>{name}</h3>
-        <span>
-          {group.completed} / {group.total}
-        </span>
+        <div className="sync-progress-title">
+          <h3>{label}</h3>
+          <span className={`sync-progress-pill ${allReady ? "is-ready" : ""}`}>
+            {statusLabel}
+          </span>
+        </div>
+        {effectiveTotal > 0 && (
+          <span className="sync-progress-ratio">
+            {completed} / {effectiveTotal}
+          </span>
+        )}
       </div>
-      {group.total > 0 ? (
+      {effectiveTotal > 0 && (
         <progress
-          aria-label={`${name}基础 MD 转换进度`}
-          value={group.completed}
-          max={group.total}
+          aria-label={`${label}整理进度`}
+          value={completed}
+          max={effectiveTotal}
         />
-      ) : (
-        <p>{name === "课件" ? "暂无已下载课件" : "暂无已保存字幕"}</p>
       )}
-      <dl>
-        <div>
-          <dt>待转换</dt>
-          <dd>{group.pending}</dd>
-        </div>
-        <div>
-          <dt>异常</dt>
-          <dd>{group.failed}</dd>
-        </div>
-        <div>
-          <dt>AI 总结</dt>
-          <dd>
-            {group.ai_completed} / {group.total}
-          </dd>
-        </div>
-      </dl>
-      {group.inventory && (
-        <details>
-          <summary>原件统计 · 未登记 {group.inventory.unregistered}</summary>
-          <p>
-            本地原件 {group.inventory.local_originals} · 可自动编译{" "}
-            {group.inventory.supported} · 其他格式{" "}
-            {group.inventory.unsupported_local}
-          </p>
-          <p>
-            已登记 {group.inventory.registered} · 未登记{" "}
-            {group.inventory.unregistered} · 未纳入下载记录的可编译原件{" "}
-            {group.inventory.untracked_supported}
-          </p>
-          {group.inventory.database_total !== undefined && (
-            <p>
-              课程资料记录 {group.inventory.database_total} · 未下载{" "}
-              {group.inventory.not_downloaded}
-              {(group.inventory.markdown_only ?? 0) > 0 &&
-                ` · 仅保留 MD ${group.inventory.markdown_only}`}
-            </p>
+      {effectiveTotal > 0 && (
+        <div className="sync-progress-meta">
+          {pending > 0 && (
+            <span>
+              待整理 {pending} {unit}
+            </span>
           )}
-          <p>统计包含未登记原件；自动编译仍按现有下载记录和设置执行。</p>
-        </details>
+          {aiCompleted > 0 || aiReady ? (
+            <span>
+              AI 总结 {aiCompleted} / {effectiveTotal}
+            </span>
+          ) : (
+            <span>AI 总结未开启</span>
+          )}
+          {failed > 0 && (
+            <span>
+              {failed} {unit}将在下次同步自动补齐
+            </span>
+          )}
+        </div>
       )}
-      {(group.unavailable ?? 0) > 0 && (
-        <div className="heading-with-info">
-          <span>暂无字幕 {group.unavailable}</span>
+      {unavailable > 0 && (
+        <div className="heading-with-info sync-progress-note">
+          <span>暂无字幕 {unavailable}</span>
           <InfoTooltip label="暂无字幕说明">
-            学校暂未提供这些录像的字幕。自动低频复查，不调用模型，也不计入转换失败。
+            学校暂未提供这些录像的字幕。系统会低频自动复查，不调用模型，也不计入失败。
           </InfoTooltip>
         </div>
       )}
       {group.truncated && <p role="status">已达扫描范围上限，统计不完整</p>}
-      {group.issues.length > 0 && (
-        <details>
-          <summary>
-            查看异常{group.ai_failed > 0 ? ` · 总结 ${group.ai_failed}` : ""}
-          </summary>
-          <ul>
-            {group.issues.map((item, index) => (
-              <li key={`${item.name}-${item.code}-${index}`}>
-                <span title={item.name}>{item.name}</span>
-                <span>{reasons[item.code] ?? "需要检查"}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
     </section>
   );
 }
@@ -294,13 +287,32 @@ export function MarkdownSyncProgress({
       window.removeEventListener("resize", position);
     };
   }, [open, attempt, embedded]);
-  const scope = data?.current_term_md?.scope;
+
+  const currentTerm = data?.current_term_md;
+  const showCurrentTerm = Boolean(
+    currentTerm &&
+      (currentTerm.enabled ||
+        currentTerm.total > 0 ||
+        (currentTerm.material_states?.length ?? 0) > 0),
+  );
+  const scope = currentTerm?.scope;
   const range =
     !scope || scope === "current_term"
       ? "本学期"
       : scope === "all_unfinished"
         ? "全部学期"
         : "所选学期";
+
+  const activeRecoveries = (data?.recoveries ?? []).filter((item) =>
+    ["submitting", "queued", "running"].includes(
+      item.last_recovery?.status ?? "",
+    ),
+  );
+  const liveFile =
+    activeRecoveries[0]?.name ??
+    (data?.current.status === "running" ? data.current.current_file : null);
+  const liveRecovery = activeRecoveries[0]?.last_recovery;
+
   return (
     <div
       ref={host}
@@ -331,7 +343,7 @@ export function MarkdownSyncProgress({
         <section
           id="markdown-sync-progress"
           className="markdown-progress-window"
-          aria-label="同步进度"
+          aria-label="资料整理进度"
           style={
             embedded
               ? undefined
@@ -340,12 +352,10 @@ export function MarkdownSyncProgress({
         >
           <header>
             <div className="heading-with-info">
-              <h2>基础 MD 转换</h2>
-              <InfoTooltip label="转换进度说明" align="end">
-                统计本机可自动编译的课件原件和已保存字幕，未登记原件也计入待转换。基础
-                MD 可直接阅读与检索，不消耗 Token；AI 精炼总结单独计数。
-                自动任务在窗口关闭后继续；此窗口每 5
-                秒更新，不启动转换或调用模型。
+              <h2>资料与字幕整理</h2>
+              <InfoTooltip label="资料整理说明" align="end">
+                自动把已下载的课件和课堂字幕整理为可搜索文本，方便阅读与 AI
+                问答。后台任务在窗口关闭后继续自动执行，偶发波动会自动重试，无需手动干预。
               </InfoTooltip>
             </div>
             {!embedded && (
@@ -361,8 +371,8 @@ export function MarkdownSyncProgress({
           </header>
           {!data && !error && <p role="status">读取进度…</p>}
           {error && (
-            <div role="alert">
-              {error}
+            <div role="alert" className="sync-progress-error">
+              <span>{error}</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -374,38 +384,38 @@ export function MarkdownSyncProgress({
           )}
           {data && (
             <>
-              {!!data.recoveries?.length && (
-                <section
-                  className="markdown-progress-row"
-                  aria-label="单份课件重试"
+              {fresh && liveFile && (
+                <div
+                  className="sync-live-banner"
+                  role="status"
+                  title={liveFile}
                 >
-                  <h3>单份课件重试</h3>
-                  {data.recoveries
-                    .slice()
-                    .sort((a, b) =>
-                      (
-                        b.last_recovery?.updated_at ??
-                        b.last_recovery?.started_at ??
-                        ""
-                      ).localeCompare(
-                        a.last_recovery?.updated_at ??
-                          a.last_recovery?.started_at ??
-                          "",
-                      ),
-                    )
-                    .slice(0, 5)
-                    .map((item) => (
-                      <div key={item.source_id}>
-                        <p title={item.name}>{item.name}</p>
-                        {item.last_recovery && (
-                          <CourseRecoveryProgress value={item.last_recovery} />
-                        )}
-                      </div>
-                    ))}
-                </section>
+                  <LoaderCircle
+                    size={13}
+                    className="ai-spin"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    正在
+                    {data.current.phase === "local_text" ? "提取" : "整理"}：
+                    {liveFile}
+                    {liveRecovery?.total_pages
+                      ? `（${liveRecovery.completed_pages ?? 0}/${liveRecovery.total_pages} 页）`
+                      : ""}
+                  </span>
+                </div>
               )}
-              <ProgressRow name="课件" group={data.courses} />
-              {data.current_term_md && (
+              <ProgressRow
+                kind="courses"
+                group={data.courses}
+                aiReady={data.ai_ready}
+              />
+              <ProgressRow
+                kind="transcripts"
+                group={data.transcripts}
+                aiReady={data.ai_ready}
+              />
+              {showCurrentTerm && currentTerm && (
                 <section
                   className="markdown-progress-row"
                   aria-label={`${range}后台补齐`}
@@ -413,52 +423,51 @@ export function MarkdownSyncProgress({
                   <div className="markdown-progress-heading">
                     <h3>{range}后台补齐</h3>
                     <span>
-                      {data.current_term_md.enabled
-                        ? "后台扫描已开启"
-                        : "已暂停"}
+                      {currentTerm.enabled ? "后台扫描已开启" : "已暂停"}
                     </span>
                   </div>
                   <p>
-                    {range}资料 {data.current_term_md.total} · 原有下载{" "}
-                    {data.current_term_md.existing}
+                    {range}资料 {currentTerm.total} · 原有下载{" "}
+                    {currentTerm.existing}
                   </p>
                   <dl>
                     <div>
                       <dt>补齐 MD</dt>
-                      <dd>{data.current_term_md.completed}</dd>
+                      <dd>{currentTerm.completed}</dd>
                     </div>
                     <div>
                       <dt>待处理</dt>
-                      <dd>{data.current_term_md.pending}</dd>
+                      <dd>{currentTerm.pending}</dd>
                     </div>
-                    <div>
-                      <dt>异常</dt>
-                      <dd>{data.current_term_md.failed}</dd>
-                    </div>
+                    {currentTerm.failed > 0 && (
+                      <div>
+                        <dt>待补齐</dt>
+                        <dd>{currentTerm.failed}</dd>
+                      </div>
+                    )}
                   </dl>
                   <p>
-                    {data.current_term_md.original_policy === "cloud"
-                      ? "知识稿和云盘原件均校验通过后清理临时副本。"
-                      : data.current_term_md.original_policy === "local"
-                        ? `先保留本地原件，再转换知识稿。仅归档原件：${data.current_term_md.original_only ?? 0}。`
-                        : "临时下载转为可读 MD 并校验后清理原件，原有下载保留。"}
+                    {currentTerm.original_policy === "cloud"
+                      ? "文本与云盘原件校验通过后清理临时副本。"
+                      : currentTerm.original_policy === "local"
+                        ? `保留本地原件并自动生成可搜索文本。仅归档原件：${currentTerm.original_only ?? 0}。`
+                        : "按需提取可搜索文本并校验后清理临时副本，原有下载保留。"}
                   </p>
-                  <MaterialStates job={data.current_term_md} />
-                  {data.current_term_md.current_file && (
-                    <p>正在处理：{data.current_term_md.current_file}</p>
+                  <MaterialStates job={currentTerm} />
+                  {currentTerm.current_file && (
+                    <p>正在处理：{currentTerm.current_file}</p>
                   )}
-                  {data.current_term_md.issues?.length ? (
+                  {currentTerm.issues?.length ? (
                     <ul aria-label="资料同步提示">
-                      {data.current_term_md.issues.map((issue, index) => (
+                      {currentTerm.issues.map((issue, index) => (
                         <li key={`${index}-${issue}`}>{issue}</li>
                       ))}
                     </ul>
-                  ) : data.current_term_md.status === "blocked" ? (
+                  ) : currentTerm.status === "blocked" ? (
                     <p role="status">后台补齐暂不可用，等待下次扫描</p>
                   ) : null}
                 </section>
               )}
-              <ProgressRow name="字幕" group={data.transcripts} />
               {!fresh && (
                 <p role="status" className="markdown-progress-current">
                   {error ? "上次读取" : "读取最新进度…"}
@@ -466,25 +475,21 @@ export function MarkdownSyncProgress({
                     `：${new Date(data.updated_at).toLocaleString("zh-CN")}`}
                 </p>
               )}
-              {fresh &&
-                data.current.status === "running" &&
-                data.current.current_file && (
-                  <p
-                    className="markdown-progress-current"
-                    title={data.current.current_file}
-                  >
-                    正在{data.current.phase === "local_text" ? "转换" : "整理"}
-                    ：{data.current.current_file}
-                  </p>
-                )}
               {fresh && data.current.status === "blocked" && (
-                <p role="status">课件同步暂不可用，请检查设置</p>
+                <p role="status" className="sync-progress-hint">
+                  课件整理暂不可用，请检查同步设置中的资料目录
+                </p>
               )}
               {fresh && data.current.status === "paused" && (
-                <p role="status">课件同步已暂停</p>
+                <p role="status" className="sync-progress-hint">
+                  资料整理已暂停
+                </p>
               )}
-              {!data.automatic && <p role="status">课件自动同步未开启</p>}
-              {!data.ai_ready && <p role="status">AI 总结等待连接配置</p>}
+              {!data.automatic && data.current.status !== "blocked" && (
+                <p role="status" className="sync-progress-hint">
+                  资料自动整理未开启，可在设置中随时打开
+                </p>
+              )}
               <footer>
                 <Button
                   variant="ghost"
@@ -494,7 +499,7 @@ export function MarkdownSyncProgress({
                     onNavigate("settings");
                   }}
                 >
-                  设置 / Token
+                  同步设置
                 </Button>
                 <Button
                   variant="outline"

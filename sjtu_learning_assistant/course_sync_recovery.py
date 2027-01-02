@@ -11,9 +11,12 @@ def issue_items(state):
     for relative, item in state.get('items', {}).items():
         if item.get('status') == 'missing':
             continue
-        if item.get('status') not in ('failed', 'pending', 'source_only') and not item.get('auto_paused') and not item.get('last_recovery'):
+        recovery = item.get('last_recovery') if isinstance(item.get('last_recovery'), dict) else None
+        if item.get('status') in ('completed', 'retained') and (not recovery or recovery.get('status') != 'completed'):
             continue
-        if item.get('status') == 'pending' and not item.get('error') and not item.get('auto_paused') and not item.get('last_recovery'):
+        if item.get('status') not in ('failed', 'pending', 'source_only') and not item.get('auto_paused') and not recovery:
+            continue
+        if item.get('status') == 'pending' and not item.get('error') and not item.get('auto_paused') and not recovery:
             continue
         reason = '课件已恢复，完整 Markdown 已保存。' if item.get('status') == 'completed' else item.get('error') or (item.get('diagnosis') or {}).get('reason') or '多模态复核尚未完成。'
         if item.get('status') == 'completed':

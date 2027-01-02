@@ -125,7 +125,13 @@ def course_progress(source: Path, candidates: list[Path]) -> dict:
         _issue(group, "课件同步记录", "manifest")
     inventory.update(registered=sum(path.relative_to(source).as_posix() in items for path in paths if path.is_relative_to(source)))
     inventory["unregistered"] = len(paths) - inventory["registered"]
+    known = {path if path.is_absolute() else source / path for path in candidates}
+    tracked = dict(total=0, completed=0, pending=0, failed=0, ai_completed=0, ai_failed=0, ai_retrying=0, issues=[])
+    ai_retrying = 0
     for path in paths[:MAX_ITEMS]:
+        in_tracked = path in known
+        if in_tracked:
+            tracked["total"] += 1
         try:
             if not _safe(source, path) or path.is_relative_to(target) or not path.is_file():
                 raise ValueError()
@@ -137,18 +143,39 @@ def course_progress(source: Path, candidates: list[Path]) -> dict:
             ready = bool(item.get("text_ready") and item.get("mirror_hash") and _safe(source, mirror) and mirror.is_file())
             if ready:
                 group["completed"] += 1
+                if in_tracked:
+                    tracked["completed"] += 1
             elif item.get("status") == "failed":
                 group["failed"] += 1
                 _issue(group, path.name, "conversion")
+                if in_tracked:
+                    tracked["failed"] += 1
+                    _issue(tracked, path.name, "conversion")
             if ready and item.get("status") == "completed":
                 group["ai_completed"] += 1
-            if item.get("status") == "failed":
+                if in_tracked:
+                    tracked["ai_completed"] += 1
+            elif ready and item.get("status") == "failed":
                 group["ai_failed"] += 1
-                _issue(group, path.name, "timeout" if "超时" in str(item.get("error")) else "ai_validation")
+                code = "timeout" if "超时" in str(item.get("error")) else "ai_validation"
+                _issue(group, path.name, code)
+                if not item.get("auto_paused"):
+                    ai_retrying += 1
+                if in_tracked:
+                    tracked["ai_failed"] += 1
+                    _issue(tracked, path.name, code)
+                    if not item.get("auto_paused"):
+                        tracked["ai_retrying"] += 1
         except (OSError, ValueError, TypeError):
             group["failed"] += 1
             _issue(group, path.name, "source")
+            if in_tracked:
+                tracked["failed"] += 1
+                _issue(tracked, path.name, "source")
     group["pending"] = group["total"] - group["completed"] - group["failed"]
+    group["ai_retrying"] = ai_retrying
+    tracked["pending"] = max(0, tracked["total"] - tracked["completed"] - tracked["failed"])
+    group["tracked"] = tracked
     return group
 
 
@@ -203,6 +230,8 @@ def transcript_progress(root: Path) -> dict:
                     _issue(group, name, "source")
                 if notes.get("error_code") or notes.get("status") == "user_modified":
                     group["ai_failed"] += 1
+                    if notes.get("status") == "pending" and not notes.get("auto_paused"):
+                        group["ai_retrying"] = group.get("ai_retrying", 0) + 1
                     code = str(notes.get("error_code") or "user_modified")
                     _issue(group, name, code if code in {"timeout", "network", "rate_limit", "credential", "user_modified", "response_format"} else "ai_validation")
             except (OSError, ValueError, TypeError, RecursionError):

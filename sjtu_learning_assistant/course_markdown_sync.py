@@ -1,6 +1,7 @@
 """App 生命周期内增量同步已下载课件；来源文件和人工笔记永不覆盖。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -43,6 +44,29 @@ HARD_STOP_CATEGORIES = frozenset({
     "request_parameters",
     "storage",
 })
+
+
+def _digest_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _clear_stale_completed_recovery(item: dict[str, Any]) -> bool:
+    if item.get("status") not in ("completed", "retained") or not item.get("text_ready") or not item.get("mirror_hash"):
+        return False
+    changed = False
+    recovery = item.get("last_recovery")
+    if isinstance(recovery, dict) and recovery.get("status") in ("failed", "source_only", "paused"):
+        item.pop("last_recovery", None)
+        changed = True
+    for key in ("error", "auto_paused", "retry_after"):
+        if key in item:
+            item.pop(key, None)
+            changed = True
+    return changed
 
 
 def _is_hard_stop_error(error: object, category: str = "") -> bool:
@@ -413,6 +437,8 @@ class CourseMarkdownSync:
                 item.update(status='missing')
                 for key in ('error', 'retry_after', 'auto_paused', 'last_recovery'):
                     item.pop(key, None)
+        for item in state['items'].values():
+            _clear_stale_completed_recovery(item)
         persist()  # 路径变化后，即便无需新转换，也要更新活跃来源与可重试项。
         with self._guard:
             requests = self._manual_requests
@@ -455,7 +481,7 @@ class CourseMarkdownSync:
         retained = 0
         issues = []
         self._set(status="running", total=len(candidates), completed=0, failed=0, pending=0,
-                  progress_known=False, progress_semantics="course_summary_worker",
+                  retained=0, progress_known=False, progress_semantics="course_summary_worker",
                   calls_today=quota["used"], output_root=str(target), text_ready=0, issues=[])
         prepared = []
         self._set(phase="local_text", current_file=None)
@@ -479,6 +505,49 @@ class CourseMarkdownSync:
                             item.update(status="retained", quality_status="source-only",
                                         skipped_parts=["oversize_pptx_foundation"], text_ready=False)
                             item.pop("error", None)
+                            retained += 1
+                            persist()
+                            continue
+                    if path.suffix.casefold() == ".pptx" and path.stat().st_size <= 1024 * 1024**2:
+                        source_hash = _digest_file(path)
+                        fingerprint = compilation_fingerprint(source_hash)
+                        item = state["items"].setdefault(relative, {})
+                        item.update(source_hash=source_hash, source_relative=relative)
+                        mirror = safe_destination(target, target / "Courses" / Path(relative + ".md"))
+                        allowed = {item.get("mirror_hash"), item.get("pending_hash")} - {None}
+                        if mirror.exists() and (not mirror.is_file() or digest(mirror.read_bytes()) not in allowed):
+                            raise DocumentTextError("对应 MD 为未登记文件或已被人工修改，未覆盖。")
+                        if (item.get("fingerprint") == fingerprint and item.get("status") == "retained"
+                                and item.get("text_ready") and item.get("mirror_hash") and mirror.is_file()):
+                            for key in ("error", "retry_after", "auto_paused", "last_recovery", "auto_execute_attempts"):
+                                item.pop(key, None)
+                            text_ready += 1
+                            retained += 1
+                            persist()
+                            continue
+                        extracted = None
+                        try:
+                            from .document_text import _pptx
+                            extracted = _pptx(path, MAX_COMPILED_TEXT_CHARS, text_only=True)
+                        except (DocumentTextError, OSError, ValueError):
+                            extracted = None
+                        if (extracted is not None and not extracted.truncated
+                                and any('（本页没有可提取文字）' not in u for u in extracted.units)):
+                            if _digest_file(path) != source_hash:
+                                raise DocumentTextError("提取期间课件已变化，请等待下次同步。")
+                            body = ("---\n" + f"type: course-document\nsource: {json.dumps(relative, ensure_ascii=False)}\n"
+                                    + f"source_type: pptx\nsource_sha256: {source_hash}\nconverted_by: local-text\n"
+                                    + "multimodal_status: unreviewed\n---\n\n"
+                                    + f"# {path.stem}\n\n> 原件体积超过 100 MiB，已自动提取全部幻灯片文字供阅读与检索；嵌入媒体及视觉复核跳过。\n\n"
+                                    + "\n\n".join(f"## 第 {number} 页\n\n{unit}" for number, unit in enumerate(extracted.units, 1)) + "\n")
+                            publish(item, mirror, body)
+                            item.update(fingerprint=fingerprint, source_hash=source_hash, source_relative=relative,
+                                        status="retained", text_ready=True, contract=CONTRACT,
+                                        quality_status="source-only", skipped_parts=["oversize_pptx_text_only"],
+                                        attempts=0)
+                            for key in ("error", "retry_after", "auto_paused", "last_recovery", "auto_execute_attempts"):
+                                item.pop(key, None)
+                            text_ready += 1
                             retained += 1
                             persist()
                             continue
@@ -531,6 +600,18 @@ class CourseMarkdownSync:
                     # 保留已有 attempts 与付费检查点，仅唤醒可自动恢复的编译错误一次。
                     item.update(auto_execute_version=AUTO_EXECUTE_RECOVERY_VERSION, auto_execute_attempts=0)
                     item.pop("auto_paused", None)
+                    item.pop("retry_after", None)
+                    persist()
+                if (self.auto_execute_errors
+                        and item.get("status") == "failed"
+                        and item.get("text_ready")
+                        and item.get("mirror_hash")
+                        and not item.get("auto_paused")
+                        and not _is_hard_stop_error(item.get("error", ""))
+                        and (not settings.ai_enabled or not settings.ai_key_saved)):
+                    # 基础正文已就绪且仅上次 AI 总结遇到可恢复瞬时错误：关闭 AI 时转为待整理，避免残留陈旧报错。
+                    item.update(status="pending")
+                    item.pop("error", None)
                     item.pop("retry_after", None)
                     persist()
                 if (not self.deterministic_diagnostics and self.auto_recovery and item.get('status') in ('failed', 'pending')
@@ -686,7 +767,7 @@ class CourseMarkdownSync:
                     item['last_recovery'].update(status='paused', phase='paused', error='等待 AI 连接配置，已保留本次恢复请求和已有稿。')
             persist()
             self._set(status="needs_ai", phase="waiting_ai", current_file=None,
-                      pending=len(prepared), issues=issues[:20])
+                      pending=len(prepared), retained=retained, issues=issues[:20])
             return
         # 自动模式轮转小批，释放全库锁；手工模式兼容完整一轮。
         if not self.max_documents_per_cycle:
@@ -881,6 +962,8 @@ class CourseMarkdownSync:
                         item.pop('error', None)
                         item.pop('auto_paused', None)
                         item.pop('auto_execute_attempts', None)
+                        if (item.get('last_recovery') or {}).get('status') not in ('queued', 'running'):
+                            item.pop('last_recovery', None)
                         persist()
                         completed += 1
                     except CompilationDeferred:
