@@ -1,11 +1,15 @@
 /* 浮层外框负责唯一的滚动，进度内容自然延伸，不再生成内层滚动条。 */
 .sync-floating-menu { overscroll-behavior: contain; scrollbar-gutter: stable; }
-.sync-floating-menu .v2-sync { max-height: none; overflow: visible; }
-.sync-floating-menu .markdown-progress-host.is-embedded .markdown-progress-window {
-  max-height: none; overflow: visible; width: 100%; border: 0; border-radius: 0;
-  box-shadow: none; padding: 14px 0 0; border-top: 1px solid var(--v2-line-subtle);
+.sync-floating-menu .v2-sync {
+  max-height: none; overflow: visible; grid-template-columns: minmax(0, 1fr);
 }
-.sync-floating-menu .markdown-progress-row { margin-top: 0; }
+.sync-floating-menu .markdown-progress-host { min-width: 0; max-width: 100%; }
+.sync-floating-menu .markdown-progress-host.is-embedded .markdown-progress-window {
+  max-height: none; overflow: visible; width: 100%; min-width: 0; max-width: 100%;
+  border: 0; border-radius: 0; box-shadow: none; padding: 14px 0 0;
+  border-top: 1px solid var(--v2-line-subtle);
+}
+.sync-floating-menu .markdown-progress-row { margin-top: 0; min-width: 0; }
 .sync-progress-title {
   display: flex; align-items: center; gap: 7px; min-width: 0;
 }
@@ -37,7 +41,7 @@
 .sync-live-banner {
   display: flex; align-items: center; gap: 7px; padding: 7px 10px; margin-bottom: 8px;
   border-radius: 8px; background: var(--v2-soft); font-size: 12px; color: var(--v2-ink);
-  min-width: 0;
+  min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden;
 }
 .sync-live-banner > svg { flex-shrink: 0; color: var(--v2-muted); }
 .sync-live-banner > span {

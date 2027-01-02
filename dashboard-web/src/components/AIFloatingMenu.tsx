@@ -15,6 +15,7 @@ export function AIFloatingMenu({
   onClose,
   className = "",
   width = 260,
+  maxHeight = 400,
   placement = "auto",
 }: {
   anchorRef: RefObject<HTMLElement | null>;
@@ -22,6 +23,7 @@ export function AIFloatingMenu({
   onClose: () => void;
   className?: string;
   width?: number;
+  maxHeight?: number;
   placement?: "auto" | "above";
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -53,7 +55,7 @@ export function AIFloatingMenu({
           : { top: r.bottom + 6 }),
         maxHeight: Math.max(
           80,
-          Math.min(400, above ? r.top - 20 : availableBelow),
+          Math.min(maxHeight, above ? r.top - 20 : availableBelow),
         ),
       });
     };
@@ -105,7 +107,7 @@ export function AIFloatingMenu({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", reposition, true);
     };
-  }, [anchorRef, width, placement]);
+  }, [anchorRef, width, maxHeight, placement]);
   return createPortal(
     <div
       ref={root}

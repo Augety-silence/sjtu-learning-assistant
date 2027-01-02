@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   act,
   cleanup,
@@ -256,5 +258,65 @@ describe("资料与字幕整理进度面板", () => {
     expect(screen.queryByText(/正在整理/)).toBeNull();
     expect(screen.getByText(/上次读取：/)).toBeTruthy();
     expect(screen.getByText("99 / 99")).toBeTruthy();
+  });
+
+  it("AI 关闭且已有部分总结时明确标注未开启，AI 开启自动续编时展示状态", async () => {
+    vi.mocked(getMarkdownSyncProgress).mockResolvedValue({
+      ...state,
+      ai_ready: false,
+      courses: {
+        ...state.courses,
+        total: 137,
+        completed: 137,
+        ai_completed: 128,
+      },
+    });
+    render(<MarkdownSyncProgress embedded onNavigate={vi.fn()} />);
+    expect(await screen.findByText("AI 总结 128 / 137（未开启）")).toBeTruthy();
+
+    cleanup();
+    vi.mocked(getMarkdownSyncProgress).mockResolvedValue({
+      ...state,
+      ai_ready: true,
+      courses: {
+        ...state.courses,
+        total: 137,
+        completed: 137,
+        ai_completed: 128,
+        ai_retrying: 2,
+      },
+    });
+    render(<MarkdownSyncProgress embedded onNavigate={vi.fn()} />);
+    expect(
+      await screen.findByText("AI 总结 128 / 137 · 自动续编中"),
+    ).toBeTruthy();
+  });
+
+  it("嵌入同步浮层时导航或按 Escape 会通知外层浮层关闭", async () => {
+    const onClose = vi.fn();
+    const onNavigate = vi.fn();
+    vi.mocked(getMarkdownSyncProgress).mockResolvedValue(state);
+    render(
+      <MarkdownSyncProgress
+        embedded
+        onClose={onClose}
+        onNavigate={onNavigate}
+      />,
+    );
+    await screen.findByText("资料与字幕整理");
+    fireEvent.click(screen.getByRole("button", { name: "同步设置" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith("settings");
+    fireEvent.keyDown(screen.getByRole("button", { name: "查看知识库" }), {
+      key: "Escape",
+    });
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    const css = readFileSync(
+      resolve(process.cwd(), "src/v2/sync-loading.css"),
+      "utf8",
+    );
+    expect(css).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(css).toContain("overflow: hidden");
   });
 });

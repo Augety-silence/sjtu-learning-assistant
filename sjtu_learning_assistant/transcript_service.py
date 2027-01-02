@@ -3474,6 +3474,41 @@ class TranscriptService(TranscriptArtifactsMixin):
         earliest_retry: float | None = None
         eligible_notes: list[tuple[str, Path]] = []
         if pending_notes:
+            # 即使当前关闭 AI，也先对仅因来源校验暂停且尚未尝试 content_recovery 的讲稿执行一次性有界升级，
+            # 清理陈旧报错与暂停标记，保留已有 attempts 预算，待开启 AI 后自动按修复模式续编。
+            for _, directory, manifest in pending_notes:
+                if self._stop.is_set():
+                    return
+                notes = manifest.get("lesson_notes", {}) if isinstance(manifest.get("lesson_notes"), dict) else {}
+                if (self.notes_auto_recovery and notes.get("status") == "pending"
+                        and notes.get("error_code") == "validation"
+                        and bool(notes.get("auto_paused"))
+                        and not notes.get("content_recovery")
+                        and int(notes.get("attempts") or 0) < 8):
+                    try:
+                        with self._lesson_lock(directory) as acquired:
+                            if not acquired:
+                                continue
+                            fresh = self._read_json(directory / "manifest.json")
+                            fresh_notes = fresh.get("lesson_notes") if isinstance(fresh.get("lesson_notes"), dict) else {}
+                            if (fresh.get("status") not in ACTIVE_STATES and fresh.get("status") != "cancelled"
+                                    and fresh_notes.get("status") == "pending"
+                                    and fresh_notes.get("error_code") == "validation"
+                                    and bool(fresh_notes.get("auto_paused"))
+                                    and not fresh_notes.get("content_recovery")
+                                    and int(fresh_notes.get("attempts") or 0) < 8):
+                                fresh_notes.update(
+                                    content_recovery=True,
+                                    recovery_epoch=int(fresh_notes.get("recovery_epoch") or 0) + 1,
+                                    retry_after=None,
+                                )
+                                fresh_notes.pop("auto_paused", None)
+                                fresh_notes.pop("error_code", None)
+                                self._write_json(directory / "manifest.json", fresh)
+                                manifest["lesson_notes"] = dict(fresh_notes)
+                                worked = True
+                    except (OSError, TranscriptError, ValueError, TypeError, AttributeError):
+                        continue
             context = self.notes_context_provider()
             if context.enabled and context.client is not None:
                 fingerprint_prefix = NOTES_PROMPT_VERSION + context.model + context.endpoint_fingerprint
@@ -3575,6 +3610,7 @@ class TranscriptService(TranscriptArtifactsMixin):
                             and int(notes.get('attempts') or 0) < 8):
                         notes.update(content_recovery=True, recovery_epoch=int(notes.get('recovery_epoch') or 0) + 1, retry_after=None)
                         notes.pop('auto_paused', None)
+                        notes.pop('error_code', None)
                         self._write_json(directory / 'manifest.json', manifest)
                     if self.notes_auto_recovery and notes.get('fingerprint') == fingerprint and notes.get('auto_paused'):
                         continue

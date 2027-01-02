@@ -14,6 +14,10 @@ def issue_items(state):
         recovery = item.get('last_recovery') if isinstance(item.get('last_recovery'), dict) else None
         if item.get('status') in ('completed', 'retained') and (not recovery or recovery.get('status') != 'completed'):
             continue
+        if (item.get('status') == 'source_only' and item.get('text_ready') is True
+                and item.get('local_only') is True and not recovery
+                and '压缩比' in str(item.get('error', ''))):
+            continue
         if item.get('status') not in ('failed', 'pending', 'source_only') and not item.get('auto_paused') and not recovery:
             continue
         if item.get('status') == 'pending' and not item.get('error') and not item.get('auto_paused') and not recovery:

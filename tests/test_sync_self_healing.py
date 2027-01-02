@@ -308,6 +308,178 @@ class SyncSelfHealingTests(unittest.TestCase):
         updated = json.loads((vdir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual("completed", updated["lesson_notes"]["status"])
 
+    def test_transcript_validation_auto_paused_promotes_once_even_when_ai_disabled(self):
+        from sjtu_learning_assistant.markdown_progress import transcript_progress
+
+        vdir = self.root / "transcripts" / "v1" / "videos" / ("2" * 32)
+        vdir.mkdir(parents=True, exist_ok=True)
+        raw = "WEBVTT\n\n00:00:01.000 --> 00:00:05.000\n今天讲解梯度下降。\n"
+        (vdir / "raw.vtt").write_text(raw, encoding="utf-8")
+        raw_sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        (vdir / "lesson.md").write_text("lesson", encoding="utf-8")
+        (vdir / "original.md").write_text("original", encoding="utf-8")
+        manifest = {
+            "status": "raw_ready",
+            "raw_sha256": raw_sha,
+            "video": {"title": "机器学习 · 第2周"},
+            "source": {"source_id": "sjtu-video:1:2"},
+            "artifacts": {
+                "lesson": {"path": "lesson.md", "sha256": hashlib.sha256(b"lesson").hexdigest()},
+                "original": {"path": "original.md", "sha256": hashlib.sha256(b"original").hexdigest()},
+            },
+            "lesson_notes": {
+                "status": "pending",
+                "error_code": "validation",
+                "auto_paused": True,
+                "attempts": 2,
+                "auto_recovery_version": "bounded-patches-topics-20261123-v2",
+            },
+        }
+        (vdir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        disabled_context = Mock(enabled=False, client=None, model="", endpoint_fingerprint="")
+        service = TranscriptService(
+            self.root / "transcripts" / "v1",
+            autostart_worker=False,
+            ai_context_provider=lambda: disabled_context,
+            notes_auto_recovery=True,
+        )
+        self.addCleanup(service.close)
+        service._backfill_next_lesson()
+
+        updated = json.loads((vdir / "manifest.json").read_text(encoding="utf-8"))
+        notes = updated["lesson_notes"]
+        self.assertTrue(notes.get("content_recovery"))
+        self.assertEqual(1, notes.get("recovery_epoch"))
+        self.assertEqual(2, notes.get("attempts"))
+        self.assertNotIn("auto_paused", notes)
+        self.assertNotIn("error_code", notes)
+
+        progress = transcript_progress(self.root / "transcripts" / "v1")
+        self.assertEqual(1, progress["completed"])
+        self.assertEqual(0, progress["ai_failed"])
+        self.assertEqual([], progress["issues"])
+
+        # Re-pausing after content_recovery was already tried must remain bounded (no second promotion).
+        notes.update(error_code="validation", auto_paused=True)
+        (vdir / "manifest.json").write_text(json.dumps(updated, ensure_ascii=False), encoding="utf-8")
+        service._next_notes_scan = 0.0
+        service._backfill_next_lesson()
+        still_paused = json.loads((vdir / "manifest.json").read_text(encoding="utf-8"))["lesson_notes"]
+        self.assertTrue(still_paused.get("auto_paused"))
+        self.assertEqual(1, still_paused.get("recovery_epoch"))
+
+    def test_oversized_pptx_respects_target_boundary_and_deleted_or_edited_mirror(self):
+        # 1) Oversized PPTX inside target (Knowledge Markdown/) must be rejected before extraction.
+        self.marker.parent.mkdir(parents=True, exist_ok=True)
+        self.marker.write_text(
+            json.dumps({"version": 1, "source_root": str(self.source), "quota": {"day": "2027-01-02", "used": 0}, "items": {}}),
+            encoding="utf-8",
+        )
+        inside_target = self.target / "Courses" / "nested.pptx"
+        inside_target.parent.mkdir(parents=True, exist_ok=True)
+        build_pptx(inside_target)
+        settings = LocalSettings(archive_root=str(self.source), course_markdown_enabled=True, ai_enabled=False)
+        worker = CourseMarkdownSync(lambda: settings, lambda: [inside_target], Mock(), today=lambda: "2027-01-02")
+        self.addCleanup(worker.close)
+        with patch("sjtu_learning_assistant.course_markdown_sync.MAX_SOURCE_BYTES", 5):
+            worker.run_once()
+        self.assertEqual(1, worker.status()["failed"])
+        self.assertIn("自动输出不能再次作为来源", worker.status()["issues"][0])
+
+        # 2) Deleting the generated mirror of a retained oversized PPTX must pause auto-update instead of recreating.
+        pptx = self.source / "数据库原理" / "big.pptx"
+        pptx.parent.mkdir(parents=True, exist_ok=True)
+        build_pptx(pptx)
+        worker2 = CourseMarkdownSync(lambda: settings, lambda: [pptx], Mock(), today=lambda: "2027-01-02")
+        self.addCleanup(worker2.close)
+        with patch("sjtu_learning_assistant.course_markdown_sync.MAX_SOURCE_BYTES", 5):
+            worker2.run_once()
+        mirror = self.target / "Courses" / "数据库原理" / "big.pptx.md"
+        self.assertTrue(mirror.is_file())
+        mirror.unlink()
+        with patch("sjtu_learning_assistant.course_markdown_sync.MAX_SOURCE_BYTES", 5):
+            worker2.run_once()
+        self.assertFalse(mirror.exists())
+        self.assertIn("已被删除", worker2.status()["issues"][0])
+
+    def test_needs_ai_reports_completed_count_and_clears_stale_diagnosis_and_emf_issue(self):
+        done_pdf = self._pdf("会计/done.pdf", ("Done lecture.",))
+        pending_pdf = self._pdf("会计/guide.pdf", ("Simulation guide.",))
+        done_rel = done_pdf.relative_to(self.source).as_posix()
+        pending_rel = pending_pdf.relative_to(self.source).as_posix()
+
+        for pdf in (done_pdf, pending_pdf):
+            rel = pdf.relative_to(self.source).as_posix()
+            m = self.target / "Courses" / (rel + ".md")
+            m.parent.mkdir(parents=True, exist_ok=True)
+            m.write_text(f"# {pdf.stem}\n\ncontent", encoding="utf-8")
+
+        done_hash = digest(done_pdf.read_bytes())
+        pending_hash = digest(pending_pdf.read_bytes())
+        done_mhash = digest((self.target / "Courses" / (done_rel + ".md")).read_bytes())
+        pending_mhash = digest((self.target / "Courses" / (pending_rel + ".md")).read_bytes())
+
+        self.marker.parent.mkdir(parents=True, exist_ok=True)
+        self.marker.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "source_root": str(self.source),
+                    "quota": {"day": "2027-01-02", "used": 0},
+                    "items": {
+                        done_rel: {
+                            "status": "completed",
+                            "text_ready": True,
+                            "mirror_hash": done_mhash,
+                            "source_hash": done_hash,
+                            "fingerprint": compilation_fingerprint(done_hash),
+                        },
+                        pending_rel: {
+                            "status": "pending",
+                            "text_ready": True,
+                            "mirror_hash": pending_mhash,
+                            "source_hash": pending_hash,
+                            "fingerprint": compilation_fingerprint(pending_hash),
+                            "attempts": 1,
+                            "diagnosis": {
+                                "code": "request_outcome_unknown",
+                                "reason": "请求结果不确定",
+                                "automatic_allowed": False,
+                            },
+                        },
+                        "db/emf_pre.pptx": {
+                            "status": "source_only",
+                            "text_ready": True,
+                            "local_only": True,
+                            "error": "已恢复逐页文字。媒体压缩比异常，未解压，视觉编译暂停。",
+                        },
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        # Auto-isolated EMF-ratio PPTX with verified local text is not surfaced as an unactionable issue.
+        self.assertEqual([], issue_items(json.loads(self.marker.read_text(encoding="utf-8"))))
+
+        settings = LocalSettings(archive_root=str(self.source), course_markdown_enabled=True, ai_enabled=False)
+        worker = CourseMarkdownSync(
+            lambda: settings,
+            lambda: [done_pdf, pending_pdf],
+            Mock(),
+            auto_execute_errors=True,
+            today=lambda: "2027-01-02",
+        )
+        self.addCleanup(worker.close)
+        worker.run_once()
+
+        status = worker.status()
+        self.assertEqual("needs_ai", status["status"])
+        self.assertEqual(1, status["completed"])
+        self.assertEqual(1, status["pending"])
+        saved_pending = json.loads(self.marker.read_text(encoding="utf-8"))["items"][pending_rel]
+        self.assertNotIn("diagnosis", saved_pending)
+
 
 if __name__ == "__main__":
     unittest.main()

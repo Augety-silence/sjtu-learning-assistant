@@ -137,6 +137,7 @@ function ProgressRow({
   const pending = Math.max(0, source.pending);
   const failed = Math.max(0, source.failed);
   const aiCompleted = Math.min(source.ai_completed, effectiveTotal);
+  const aiRetrying = Math.max(0, source.ai_retrying ?? 0);
   const allReady =
     effectiveTotal > 0 &&
     completed >= effectiveTotal &&
@@ -187,6 +188,11 @@ function ProgressRow({
           {aiCompleted > 0 || aiReady ? (
             <span>
               AI 总结 {aiCompleted} / {effectiveTotal}
+              {!aiReady && aiCompleted < effectiveTotal
+                ? "（未开启）"
+                : aiReady && aiRetrying > 0
+                  ? " · 自动续编中"
+                  : ""}
             </span>
           ) : (
             <span>AI 总结未开启</span>
@@ -213,9 +219,11 @@ function ProgressRow({
 
 export function MarkdownSyncProgress({
   onNavigate,
+  onClose,
   embedded = false,
 }: {
   onNavigate: (view: "knowledge" | "settings") => void;
+  onClose?: () => void;
   embedded?: boolean;
 }) {
   const [open, setOpen] = useState(embedded);
@@ -227,6 +235,10 @@ export function MarkdownSyncProgress({
   const host = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
+    if (embedded) {
+      onClose?.();
+      return;
+    }
     setOpen(false);
     trigger.current?.focus();
   };
@@ -495,7 +507,7 @@ export function MarkdownSyncProgress({
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    setOpen(false);
+                    close();
                     onNavigate("settings");
                   }}
                 >
@@ -505,7 +517,7 @@ export function MarkdownSyncProgress({
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    setOpen(false);
+                    close();
                     onNavigate("knowledge");
                   }}
                 >

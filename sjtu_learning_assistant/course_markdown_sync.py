@@ -13,7 +13,7 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from sjtu_learning_assistant.course_sync_recovery import issue_items, recover_local
-from sjtu_learning_assistant.document_text import DocumentTextError, extract_document
+from sjtu_learning_assistant.document_text import MAX_DOCUMENT_FILE_SIZE, DocumentTextError, extract_document
 from sjtu_learning_assistant.knowledge_compiler import KnowledgeCompilerError, _atomic_write
 from sjtu_learning_assistant.knowledge_documents import (
     CONTRACT, MAX_COMPILED_TEXT_CHARS, MAX_MANIFEST_BYTES, MAX_SOURCE_BYTES, VISION_MODEL,
@@ -496,6 +496,8 @@ class CourseMarkdownSync:
                 relative = path.relative_to(source).as_posix()
                 if not path.is_file():
                     raise DocumentTextError("来源不存在。")
+                if path.is_relative_to(target):
+                    raise DocumentTextError("自动输出不能再次作为来源。")
                 if path.stat().st_size > MAX_SOURCE_BYTES:
                     if (path.suffix.casefold() == ".pptx" and self.foundation_ready is not None
                             and self.foundation_ready(source, relative)):
@@ -508,18 +510,21 @@ class CourseMarkdownSync:
                             retained += 1
                             persist()
                             continue
-                    if path.suffix.casefold() == ".pptx" and path.stat().st_size <= 1024 * 1024**2:
-                        source_hash = _digest_file(path)
-                        fingerprint = compilation_fingerprint(source_hash)
-                        item = state["items"].setdefault(relative, {})
-                        item.update(source_hash=source_hash, source_relative=relative)
+                    if path.suffix.casefold() == ".pptx" and path.stat().st_size <= MAX_DOCUMENT_FILE_SIZE:
+                        existing = state["items"].get(relative)
+                        item = existing if isinstance(existing, dict) else {}
                         mirror = safe_destination(target, target / "Courses" / Path(relative + ".md"))
                         allowed = {item.get("mirror_hash"), item.get("pending_hash")} - {None}
                         if mirror.exists() and (not mirror.is_file() or digest(mirror.read_bytes()) not in allowed):
                             raise DocumentTextError("对应 MD 为未登记文件或已被人工修改，未覆盖。")
+                        if item.get("mirror_hash") and not mirror.exists():
+                            raise DocumentTextError("对应 MD 已被删除，自动更新暂停。")
+                        source_hash = _digest_file(path)
+                        fingerprint = compilation_fingerprint(source_hash)
                         if (item.get("fingerprint") == fingerprint and item.get("status") == "retained"
                                 and item.get("text_ready") and item.get("mirror_hash") and mirror.is_file()):
-                            for key in ("error", "retry_after", "auto_paused", "last_recovery", "auto_execute_attempts"):
+                            item.update(source_hash=source_hash, source_relative=relative)
+                            for key in ("error", "retry_after", "auto_paused", "last_recovery", "auto_execute_attempts", "diagnosis"):
                                 item.pop(key, None)
                             text_ready += 1
                             retained += 1
@@ -540,20 +545,19 @@ class CourseMarkdownSync:
                                     + "multimodal_status: unreviewed\n---\n\n"
                                     + f"# {path.stem}\n\n> 原件体积超过 100 MiB，已自动提取全部幻灯片文字供阅读与检索；嵌入媒体及视觉复核跳过。\n\n"
                                     + "\n\n".join(f"## 第 {number} 页\n\n{unit}" for number, unit in enumerate(extracted.units, 1)) + "\n")
+                            item = state["items"].setdefault(relative, {})
                             publish(item, mirror, body)
                             item.update(fingerprint=fingerprint, source_hash=source_hash, source_relative=relative,
                                         status="retained", text_ready=True, contract=CONTRACT,
                                         quality_status="source-only", skipped_parts=["oversize_pptx_text_only"],
                                         attempts=0)
-                            for key in ("error", "retry_after", "auto_paused", "last_recovery", "auto_execute_attempts"):
+                            for key in ("error", "retry_after", "auto_paused", "last_recovery", "auto_execute_attempts", "diagnosis"):
                                 item.pop(key, None)
                             text_ready += 1
                             retained += 1
                             persist()
                             continue
                     raise DocumentTextError("原件超过 100 MiB，已停止视觉编译。超大 PPTX 的文字进度请查看本学期本地转换。")
-                if path.is_relative_to(target):
-                    raise DocumentTextError("自动输出不能再次作为来源。")
                 source_hash = digest(path.read_bytes())
                 fingerprint = compilation_fingerprint(source_hash)
                 from .course_path_migration import adopt_course_path
@@ -603,16 +607,19 @@ class CourseMarkdownSync:
                     item.pop("retry_after", None)
                     persist()
                 if (self.auto_execute_errors
-                        and item.get("status") == "failed"
                         and item.get("text_ready")
                         and item.get("mirror_hash")
                         and not item.get("auto_paused")
                         and not _is_hard_stop_error(item.get("error", ""))
-                        and (not settings.ai_enabled or not settings.ai_key_saved)):
-                    # 基础正文已就绪且仅上次 AI 总结遇到可恢复瞬时错误：关闭 AI 时转为待整理，避免残留陈旧报错。
+                        and (not settings.ai_enabled or not settings.ai_key_saved)
+                        and (item.get("status") == "failed"
+                             or (item.get("status") == "pending"
+                                 and (item.get("diagnosis") or {}).get("code") == "request_outcome_unknown"))):
+                    # 基础正文已就绪且仅上次 AI 总结遇到可恢复瞬时错误：关闭 AI 时转为待整理，避免残留陈旧报错与过期诊断。
                     item.update(status="pending")
                     item.pop("error", None)
                     item.pop("retry_after", None)
+                    item.pop("diagnosis", None)
                     persist()
                 if (not self.deterministic_diagnostics and self.auto_recovery and item.get('status') in ('failed', 'pending')
                         and item.get('auto_recovery_version') != AUTO_RECOVERY_VERSION
@@ -766,8 +773,13 @@ class CourseMarkdownSync:
                 if item.get('last_recovery', {}).get('status') == 'queued':
                     item['last_recovery'].update(status='paused', phase='paused', error='等待 AI 连接配置，已保留本次恢复请求和已有稿。')
             persist()
+            already_completed = sum(
+                1 for _, _, fp, item, _ in prepared
+                if item.get("fingerprint") == fp and item.get("status") == "completed"
+            )
             self._set(status="needs_ai", phase="waiting_ai", current_file=None,
-                      pending=len(prepared), retained=retained, issues=issues[:20])
+                      completed=already_completed, pending=len(prepared) - already_completed,
+                      retained=retained, issues=issues[:20])
             return
         # 自动模式轮转小批，释放全库锁；手工模式兼容完整一轮。
         if not self.max_documents_per_cycle:

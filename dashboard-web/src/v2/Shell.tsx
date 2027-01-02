@@ -123,6 +123,7 @@ export function V2Sync({
           anchorRef={trigger}
           onClose={() => setOpen(false)}
           width={360}
+          maxHeight={680}
           className="sync-floating-menu"
         >
           <div className="v2-sync">
@@ -142,13 +143,24 @@ export function V2Sync({
             </div>
             <div className="v2-sync-status">
               <span>{syncing ? "正在同步学习数据" : "上次成功同步"}</span>
-              <strong>{formatDateTime(status?.last_success_at ?? null)}</strong>
+              <strong>
+                {syncing && status?.last_success_at
+                  ? `上次成功：${formatDateTime(status.last_success_at)}`
+                  : formatDateTime(status?.last_success_at ?? null)}
+              </strong>
             </div>
             <V2Button disabled={syncing} className="primary" onClick={onSync}>
               {syncing && <LoadingSpinner size={14} />}
               {syncing ? "正在同步…" : "立即同步学习数据"}
             </V2Button>
-            <MarkdownSyncProgress embedded onNavigate={onNavigate} />
+            <MarkdownSyncProgress
+              embedded
+              onClose={() => setOpen(false)}
+              onNavigate={(target) => {
+                setOpen(false);
+                onNavigate(target);
+              }}
+            />
           </div>
         </AIFloatingMenu>
       )}
