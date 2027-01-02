@@ -540,3 +540,240 @@ def test_course_name_containing_model_not_hijacked_by_app_guide():
     # 真正问应用设置仍保留在 app_guide
     assert is_app_guide_question("AI 模型配置入口在哪") is True
 
+
+def test_adversarial_email_inbox_queries_not_hijacked_by_course_profile():
+    # 真课程基础信息
+    assert course_profile_question("帮我查一下市场调研老师邮箱是什么") is True
+    assert course_profile_question("市场调研答疑时间是什么时候") is True
+    assert course_profile_question("史正煜老师邮箱是什么") is True
+    # 邮件收件箱/发送/总结/配置类查询绝不能误路由为课程档案
+    for query in (
+        "帮我查一下市场调研老师发来的邮件",
+        "史老师发的邮件说了什么",
+        "助教最近发的邮件",
+        "帮我看看市场调研老师的邮件",
+        "市场调研老师有没有发邮件",
+        "帮我查一下邮箱里的邮件",
+        "最近邮箱有新消息吗",
+        "帮我总结一下今天邮箱里的邮件",
+        "检查一下邮箱有没有市场调研的通知",
+        "我收到一封来自 Canvas 的 email",
+        "帮我给史老师发一封邮件",
+    ):
+        assert course_profile_question(query) is False, f"unexpectedly matched: {query}"
+
+
+def test_hidden_slide_pipe_affiliation_and_lecture_rule_noise_filtering(tmp_path):
+    engine = _make_engine(tmp_path)
+    archive = tmp_path / "archive"
+    km = archive / "Knowledge Markdown"
+    with Session(engine) as session:
+        session.add(Course(
+            source_id="95038",
+            name="数据结构",
+            course_code="本-(2026-2027-1)-MGTS3401-02-数据结构",
+            term_name="2026-2027 Fall",
+            raw_data={"term": {"id": 30, "name": "2026-2027 Fall"}},
+        ))
+        session.commit()
+
+    # 1. 第1章绪论：封面含 “邓琪 | 安 泰 经 济 与 管 理 学 院” 以及课堂判断表噪音
+    rel1 = "2026-2027 Fall/数据结构/第1章_绪论.pdf"
+    (archive / rel1).parent.mkdir(parents=True, exist_ok=True)
+    (archive / rel1).write_bytes(b"%PDF-1.4")
+    (km / "Courses" / (rel1 + ".md")).parent.mkdir(parents=True, exist_ok=True)
+    (km / "Courses" / (rel1 + ".md")).write_text(
+        f'---\ntype: course-document\nsource: "{rel1}"\nconverted_by: qwen\ncontract: course-summary-v1\n---\n\n# 绪论\n',
+        encoding="utf-8",
+    )
+    d1 = km / "90_Inbox/Documents/ds1/h1"
+    (d1 / "pages").mkdir(parents=True, exist_ok=True)
+    (d1 / "document.md").write_text("# ds1\n", encoding="utf-8")
+    (d1 / "pages/page-0001.md").write_text(
+        "---\npage: 1\n---\n## 原始提取\n【第 1 页 / 共 20 页】\n数据结构\n"
+        "邓琪 | 安 泰 经 济 与 管 理 学 院\nEmail：qdeng24@sjtu.edu.cn\n",
+        encoding="utf-8",
+    )
+    (d1 / "pages/page-0002.md").write_text(
+        "---\npage: 2\n---\n## 原始提取\n【第 2 页 / 共 20 页】\n"
+        "纸质点名册 | 是 / 不是 / 不确定\n微信群聊天记录 | 是 / 不是 / 不确定\n"
+        "作业迟交一天扣 20%\n",
+        encoding="utf-8",
+    )
+
+    # 2. 第5章树：隐藏页含前任老师邮箱，且章节名“线性表”不能误作人名；正文含 SQL GROUP BY 不得渗入项目规则
+    rel2 = "2026-2027 Fall/数据结构/第5章_树.pptx"
+    (archive / rel2).write_bytes(b"PK")
+    (km / "Courses" / (rel2 + ".md")).write_text(
+        f'---\ntype: course-document\nsource: "{rel2}"\nconverted_by: qwen\ncontract: course-summary-v1\n---\n\n'
+        "# 第5章\nGROUP BY子句：结果按照列名的值进行分组，通常每组作用聚集函数。\n",
+        encoding="utf-8",
+    )
+    d2 = km / "90_Inbox/Documents/ds2/h2"
+    (d2 / "pages").mkdir(parents=True, exist_ok=True)
+    (d2 / "document.md").write_text("# ds2\n", encoding="utf-8")
+    (d2 / "pages/page-0001.md").write_text(
+        "---\npage: 1\n---\n## 原始提取\n【第 1 页 / 共 30 页】\n线性表\nEmail：qdeng24@sjtu.edu.cn\n",
+        encoding="utf-8",
+    )
+    (d2 / "pages/page-0002.md").write_text(
+        "---\npage: 2\n---\n## 原始提取\n【第 2 页 / 共 30 页，隐藏页】\n王凯 | 安泰经济与管理学院\nEmail：w.kai@sjtu.edu.cn\n",
+        encoding="utf-8",
+    )
+
+    (km / "99_System").mkdir(parents=True, exist_ok=True)
+    (km / "99_System/Course-Sync.json").write_text(
+        json.dumps({
+            "version": 1,
+            "source_root": str(archive),
+            "items": {
+                rel1: {"text_ready": True, "status": "completed", "contract": "course-summary-v1", "document": "90_Inbox/Documents/ds1/h1/document.md", "source_hash": "1" * 64, "mirror_hash": "2" * 64},
+                rel2: {"text_ready": True, "status": "completed", "contract": "course-summary-v1", "document": "90_Inbox/Documents/ds2/h2/document.md", "source_hash": "3" * 64, "mirror_hash": "4" * 64},
+            },
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    metadata = {
+        rel1: {"course_id": "95038", "course_name": "数据结构", "term_id": "term:30", "term_name": "2026-2027 Fall", "course_file_source_id": "f1"},
+        rel2: {"course_id": "95038", "course_name": "数据结构", "term_id": "term:30", "term_name": "2026-2027 Fall", "course_file_source_id": "f2"},
+    }
+    knowledge = CompiledKnowledge(
+        lambda: SimpleNamespace(archive_root=str(archive)),
+        tmp_path / "p.json",
+        metadata=lambda: metadata,
+        engine=engine,
+    )
+    store = CourseProfileStore(knowledge)
+    prof = store.lookup(query="数结老师邮箱是什么")
+    assert prof["status"] == "ready"
+    assert prof["course_id"] == "95038"
+    assert len(prof["contacts"]) == 1
+    assert prof["contacts"][0]["name"] == "邓琪"
+    assert prof["contacts"][0]["emails"] == ["qdeng24@sjtu.edu.cn"]
+    # 规则不含课堂判断表格与非导论章 SQL 定义
+    rule_texts = [r["summary"] for r in prof["rules"]]
+    assert any("迟交" in r for r in rule_texts)
+    assert all("纸质点名册" not in r and "GROUP BY" not in r for r in rule_texts)
+
+
+def test_matching_term_prefix_short_code_acronym_and_teacher_name_fallback(tmp_path):
+    engine = _make_engine(tmp_path)
+    _, _, knowledge = _seed_course_archive(tmp_path, engine)
+    # 将市场调研的 course_code 设为真实交大长代码格式
+    with Session(engine) as session:
+        c1 = session.query(Course).filter_by(source_id="95026").one()
+        c1.course_code = "本-(2026-2027-1)-BUSS3530-02-市场调研分析"
+        session.commit()
+
+    store = CourseProfileStore(knowledge)
+    for query in (
+        "2026-2027 Fall 市场调研邮箱是什么",
+        "这学期市场调研邮箱是什么",
+        "BUSS3530邮箱是什么",
+        "市调邮箱是什么",
+        "史正煜老师邮箱是什么",
+    ):
+        res = store.lookup(query=query)
+        assert res["status"] == "ready", f"failed on {query}: {res}"
+        assert res["course_id"] == "95026"
+        assert any("zyshi05@sjtu.edu.cn" in c["emails"] for c in res["contacts"])
+
+
+def test_timetable_term_isolation_and_profile_browse_requires_scope(tmp_path):
+    engine = _make_engine(tmp_path)
+    archive, _, knowledge = _seed_course_archive(tmp_path, engine)
+    with Session(engine) as session:
+        # 新增一门旧学期同名课，并导入仅属于旧学期的课表教室
+        old_course = Course(
+            source_id="85027",
+            name="数据库原理与系统",
+            course_code="本-(2025-2026-1)-MGTS3501-01-数据库原理与系统",
+            term_name="2025-2026 Fall",
+            raw_data={"term": {"id": 25, "name": "2025-2026 Fall"}},
+        )
+        session.add(old_course)
+        tt_old = TimetableCourse(
+            source="test",
+            source_id="tt-old",
+            course_code="MGTS3501",
+            course_name="数据库原理与系统",
+            term="2025-2026 Fall",
+            mapping_status="mapped",
+            raw_data={},
+        )
+        session.add(tt_old)
+        session.flush()
+        session.add(TimetableSession(
+            timetable_course_id=tt_old.id,
+            source_id="tts-old",
+            week=1,
+            day=1,
+            period=1,
+            duration=2,
+            start_at=datetime(2025, 9, 15, 8, 0, tzinfo=timezone.utc),
+            finish_at=datetime(2025, 9, 15, 9, 40, tzinfo=timezone.utc),
+            classroom="旧学期东下院999",
+            raw_data={},
+        ))
+        session.commit()
+
+    store = CourseProfileStore(knowledge)
+    cur = store.lookup(term_id="term:30", course_id="95027", section="schedule")
+    assert cur["status"] == "ready"
+    assert all("旧学期东下院999" not in s["summary"] for s in cur["schedule_and_location"])
+    # get_profile_for_group 与 CourseWiki.browse(page_id="profile") 缺少范围时绝不回落首课
+    assert store.get_profile_for_group() is None
+    wiki = CourseWiki(knowledge)
+    with pytest.raises(CompiledKnowledgeError):
+        wiki.browse(page_id="profile")
+
+
+def test_agent_loop_grading_exam_weight_and_inbox_non_hijack(tmp_path):
+    engine = _make_engine(tmp_path)
+    _, _, knowledge = _seed_course_archive(tmp_path, engine)
+    registry = ReadOnlyToolRegistry(engine, compiled_knowledge=knowledge)
+    preset = AgentPreset(
+        "general",
+        "综合助手",
+        "",
+        ("list_courses", "get_course_profile", "browse_knowledge_wiki", "read_compiled_knowledge", "search_messages", "get_message_detail"),
+        "",
+    )
+
+    class StubClient:
+        supports_streaming = False
+
+        def chat_completion(self, messages, **kwargs):
+            return {"content": "已核实并作答。", "tool_calls": [], "response_metadata": {"finish_reason": "stop"}}
+
+    # 1. 含“考试”的纯成绩占比问句可一轮直出，不被 EXAM_QUESTION 阻断
+    loop = AgentLoop(StubClient(), registry, preset)
+    res_grade = loop.run(
+        [{"role": "user", "content": "市场调研期末考试占比多少"}],
+        user_text="市场调研期末考试占比多少",
+        max_tokens=512,
+        temperature=0.0,
+    )
+    assert res_grade.status == "completed"
+    assert res_grade.steps == 1
+    assert "get_course_profile" in [r["tool_name"] for r in res_grade.tool_runs]
+
+    # 2. 查老师发来的邮件必须走 search_messages，不得被 get_course_profile 劫持
+    loop2 = AgentLoop(StubClient(), registry, preset)
+    res_mail = loop2.run(
+        [{"role": "user", "content": "帮我查一下市场调研老师发来的邮件"}],
+        user_text="帮我查一下市场调研老师发来的邮件",
+        max_tokens=512,
+        temperature=0.0,
+    )
+    mail_tools = [r["tool_name"] for r in res_mail.tool_runs]
+    assert "search_messages" in mail_tools
+    assert "get_course_profile" not in mail_tools
+
+
+def test_cloud_backup_top_level_manifests_include_course_profiles():
+    from sjtu_learning_assistant.knowledge_cloud_backup import TOP_LEVEL_MANIFESTS
+    assert PROFILE_MANIFEST_PATH in TOP_LEVEL_MANIFESTS
+
+

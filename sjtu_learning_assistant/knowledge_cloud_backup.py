@@ -56,6 +56,7 @@ TEXT_ONLY_EXTENSIONS = frozenset({".md", ".json", ".txt"})
 TOP_LEVEL_MANIFESTS = (
     "99_System/Course-Sync.json",
     "99_System/Course-Wiki.json",
+    "99_System/Course-Profiles.json",
     "99_System/Course-Path-Moves.json",
 )
 TRANSIENT_SUFFIXES = (".lock", ".tmp", ".part")

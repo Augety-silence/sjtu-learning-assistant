@@ -26,7 +26,7 @@ from sjtu_learning_assistant.knowledge_read_cache import scoped_reads
 from sjtu_learning_assistant.text_content import content_to_plain_text
 
 PROFILE_CONTRACT = "course-profile-v1"
-PROFILE_REVISION = "universal-course-profile-v1"
+PROFILE_REVISION = "universal-course-profile-v2"
 PROFILE_MANIFEST_PATH = "99_System/Course-Profiles.json"
 MAX_PROFILE_MANIFEST_BYTES = 16 * 1024**2
 MAX_PROFILE_MARKDOWN_BYTES = 60_000
@@ -81,7 +81,8 @@ _GRADING_QUANT_RE = re.compile(
 )
 _LOGISTICS_FILENAME_RE = re.compile(
     r"intro|introduction|syllabus|outline|overview|course[\s_-]*info|course[\s_-]*desc|"
-    r"guide|logistics|admin|导论|绪论|概述|简介|介绍|说明|大纲|教学计划|课程安排|考核|"
+    r"guide|logistics|admin|group[\s_-]*project|term[\s_-]*project|grading|"
+    r"导论|绪论|概述|简介|介绍|说明|大纲|教学计划|课程安排|考核|评分|项目要求|小组项目|"
     r"(?:chapter|chap|ch|lec|lecture|section|week)[\s._-]*0?[01](?![0-9])|"
     r"(?:^|[/\\_\s-])0\.|第[01一零][章讲课节]",
     re.I,
@@ -185,23 +186,59 @@ _RULE_CATEGORIES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ),
 )
 
+_HIDDEN_SLIDE_RE = re.compile(r"【第\s*\d+\s*页[^】]*隐藏页】")
+
+_CJK_RADICAL_TRANSLATION = str.maketrans({
+    "\u2ec5": "见",  # ⻅ -> 见
+    "\u2ec6": "角",  # ⻆ -> 角
+    "\u2ecb": "车",  # ⻋ -> 车
+    "\u2ed4": "门",  # ⻔ -> 门
+    "\u2ee4": "鬼",  # ⻤ -> 鬼
+    "\u2ee5": "鱼",  # ⻥ -> 鱼
+    "\u2ee2": "马",  # ⻢ -> 马
+    "\u2ee6": "鸟",  # ⻦ -> 鸟
+    "\u2ee8": "麦",  # ⻨ -> 麦
+    "\u2ed3": "长",  # ⻓ -> 长
+    "\u2edb": "风",  # ⻛ -> 风
+    "\u2edc": "飞",  # ⻜ -> 飞
+    "\u2edd": "食",  # ⻝ -> 食
+    "\u2ee1": "骨",  # ⻡ -> 骨
+    "\u2ee3": "骨",  # ⻣ -> 骨
+    "\u2ee9": "黄",  # ⻩ -> 黄
+    "\u2eeb": "齐",  # ⻫ -> 齐
+    "\u2eec": "齐",  # ⻬ -> 齐
+    "\u2eed": "齿",  # ⻭ -> 齿
+    "\u2eef": "龙",  # ⻯ -> 龙
+    "\u2ef0": "龙",  # ⻰ -> 龙
+    "\u2ef3": "龟",  # ⻳ -> 龟
+})
+
 _COURSE_PROFILE_POSITIVE_RE = re.compile(
-    r"(?:老师|教师|教授|任课|主讲|助教|\bTAs?\b).{0,12}(?:邮箱|邮件|email|mail|联系|电话|手机|座机|办公室|office|答疑|是谁|叫什么)"
-    r"|(?:邮箱|邮件地址|email|e-mail)(?:是什么|是啥|多少|地址|在哪|怎么联系)?"
+    r"(?:老师|教师|教授|任课|主讲|助教|\bTAs?\b).{0,12}(?:邮箱|邮件地址|email|e-?mail|联系|电话|手机|座机|办公室|office|答疑|是谁|叫什么)"
+    r"|(?:邮箱地址|邮件地址|联系邮箱|电子邮箱|\bemail\s*address\b)"
+    r"|[^\s，,。；;]{2,20}(?:的)?(?:邮箱|e-?mail)\s*(?:是什么|是啥|多少|地址|在哪|怎么联系|呢|\?+|？+|$)"
     r"|(?:上课|课程|机房|实验|这门课).{0,10}(?:教室|地点|位置|时间|在哪上|几点|几节)"
     r"|教室(?:在哪|是什么|是啥|多少|号)"
+    r"|(?:答疑时间|答疑安排|办公时间|\boffice\s*hours?\b)"
     r"|(?:考核|成绩|评分|平时分|总评|期末|期中).{0,10}(?:方式|构成|占比|比例|标准|怎么算|权重|规则)"
     r"|(?:课程|课堂|考勤|出勤|请假|迟到|迟交|补交|抄袭|同伴评估|互评|微信群|课程群|教材|参考书).{0,10}(?:规则|要求|规定|政策|制度|密码|群昵称|是什么|是啥|有哪些)"
-    r"|(?:课程|这门课).{0,6}(?:基础信息|基本信息|课程档案|课程信息|大纲信息|概况|简介|答疑时间|办公时间|office\s*hours?)"
-    r"|(?:谁教|谁讲|任课老师|主讲老师|助教是谁|助教邮箱|老师邮箱)",
+    r"|组队.{0,8}(?:规则|要求|规定|怎么|几人|人数)"
+    r"|(?:课程|这门课).{0,6}(?:基础信息|基本信息|课程档案|课程信息|大纲信息|概况|简介)"
+    r"|(?:谁教|谁讲|任课老师|主讲老师|助教是谁|助教邮箱|老师邮箱|教师邮箱)",
     re.I,
 )
 _COURSE_PROFILE_NEGATIVE_RE = re.compile(
-    r"(?:邮箱|邮件).{0,16}(?:设置|配置|填的|填了|登录|账号|密码|授权|收件箱|发件箱|发一封|写一封|查一下|搜一下|同步|未读|最新|最近)"
+    r"(?:邮箱|邮件).{0,16}(?:设置|配置|填的|填了|登录|账号|密码|授权|收件箱|发件箱|发一封|写一封|同步|未读|最新|最近|有没有|说了什么|内容|通知)"
     r"|(?:我的|本人|自己|交大)\s*邮箱"
-    r"|(?:收件箱|发件箱|草稿箱|发邮件|写邮件|回邮件|读邮件|查邮件|找邮件)"
+    r"|(?:收件箱|发件箱|草稿箱|发邮件|写邮件|回邮件|读邮件|查邮件|找邮件|看邮件|翻邮件)"
+    r"|(?:发一封|写一封|回一封|发给|发送给).{0,16}(?:邮件|email|e-?mail)"
+    r"|(?:收到的|收到一封|收到|发来的|发来|发的|发过|未读|那封|这封|一封|邮件正文|附件|提醒邮件).{0,16}(?:邮件|email|e-?mail)?"
+    r"|邮箱(?:里|中|内|有|有没有)"
+    r"|(?:最近|最新|今天|昨天|本周|上周).{0,8}(?:邮箱|邮件|email|e-?mail)"
+    r"|(?:总结|概括|整理).{0,12}(?:邮件|邮箱|email|e-?mail)"
+    r"|(?:看看|查一下|检查|搜一下).{0,14}(?:老师的|助教的|教授的)?邮件(?!地址)"
     r"|(?:图书馆|研讨室|研讨空间|会议室|学生中心|自习室|座位).{0,16}(?:预约|空位|在哪|教室|房间)"
-    r"|(?:考不考|会不会考|必考|不考|考点|考试重点|复习计划|备考计划|学习计划)"
+    r"|(?:考不考|会不会考|必考|不考|考点|考试重点|考核范围|考试范围|复习计划|备考计划|学习计划)"
     r"|(?:在线搜索|联网搜索|网上搜|web\s+search|online\s+search)",
     re.I,
 )
@@ -216,9 +253,9 @@ def course_profile_question(text: object) -> bool:
         return False
     if _COURSE_PROFILE_NEGATIVE_RE.search(clean):
         return False
-    if re.search(r"邮箱|email|e-mail", clean, re.I):
+    if re.search(r"邮箱|邮件|email|e-mail", clean, re.I):
         # 仅当看起来在问某门课/老师/助教的邮箱，而不是操作或查询收件箱时触发。
-        if re.search(r"收到的|发来的|那封|这封|邮件正文|附件|提醒邮件", clean):
+        if re.search(r"收到的|发来的|那封|这封|一封|邮件正文|附件|提醒邮件|新消息|通知", clean):
             return False
     return bool(_COURSE_PROFILE_POSITIVE_RE.search(clean))
 
@@ -228,13 +265,13 @@ def course_profile_section(text: object) -> str:
     if not isinstance(text, str):
         return "all"
     hits = []
-    if re.search(r"邮箱|邮件|email|e-mail|老师|教师|教授|助教|\bTAs?\b|联系|电话|办公室|答疑|office\s*hours?", text, re.I):
+    if re.search(r"邮箱|邮件地址|email|e-mail|老师|教师|教授|助教|\bTAs?\b|联系|电话|办公室|答疑|office\s*hours?", text, re.I):
         hits.append("contacts")
     if re.search(r"教室|地点|位置|上课时间|授课时间|机房|几点|几节|classroom|location|venue", text, re.I):
         hits.append("schedule")
     if re.search(r"考核|成绩|评分|平时分|总评|占比|比例|权重|闭卷|开卷|grading|evaluation", text, re.I):
         hits.append("grading")
-    if re.search(r"规则|要求|规定|政策|制度|考勤|出勤|请假|迟到|迟交|补交|抄袭|微信群|课程群|密码|教材|参考书|同伴评估|互评", text, re.I):
+    if re.search(r"规则|要求|规定|政策|制度|考勤|出勤|请假|迟到|迟交|补交|抄袭|微信群|课程群|密码|教材|参考书|同伴评估|互评|组队", text, re.I):
         hits.append("rules")
     return hits[0] if len(hits) == 1 else "all"
 
@@ -244,8 +281,8 @@ def _hash(value: str) -> str:
 
 
 def _normalize_text(value: str) -> str:
-    """规范化 PDF 康熙部首与私有区项目符号，保证中英文检索稳定。"""
-    text = unicodedata.normalize("NFKC", str(value or ""))
+    """规范化 PDF 康熙部首、部首扩展与私有区项目符号，保证中英文检索稳定。"""
+    text = unicodedata.normalize("NFKC", str(value or "")).translate(_CJK_RADICAL_TRANSLATION)
     return re.sub(r"[\uf000-\uf8ff]", " ", text)
 
 
@@ -339,7 +376,7 @@ def _split_md_pages(text: str) -> list[tuple[int | None, str]]:
 
 
 def _extract_name_from_lines(lines: list[str], email: str = "") -> str:
-    """从联系人块上下文提取规范人名，过滤标签词与无意义片段。"""
+    """从联系人块上下文提取规范人名，过滤标签词、章节名与无意义片段。"""
     noise = re.compile(
         r"^(?:instructor|lecturer|professor|teaching\s+assistant|ta|email|e-?mail|phone|tel|"
         r"address|office|office\s+hours?|profile|about\s+me|关于我|任课教师|主讲教师|授课教师|"
@@ -347,6 +384,9 @@ def _extract_name_from_lines(lines: list[str], email: str = "") -> str:
         r"研究兴趣|领域|方法|院校|微信群|课程群|优化库|上海交通大学|安泰经济与管理学院|安泰经管学院|"
         r"管理科学系|信息技术与创新系|university|school|college|department|faculty|contact|contacts|"
         r"marketing\s+research|optimization|management\s+accounting|数据结构|数据库|课程信息|"
+        r"线性表|树的概念|二叉树|图论|排序|查找|栈与队列|递归|数组|链表|哈希表|索引|事务|并发控制|关系代数|范式|"
+        r"学生|同学|老师|教师|教授|人员|员工|用户|客户|部门|商品|订单|课程|成绩|选课|学校|学院|"
+        r"目录|引言|小结|总结|复习|习题|练习|思考题|案例分析|课程介绍|课程情况介绍|课程安排|教学计划|考核方式|成绩构成|学术诚信|"
         r"纵横交错|知行合一|page\s*\.?\s*\d+|单击此处编辑.*|第[0-9一二三四五六七八九十百]+[章节讲课].*|希望|欢迎|期待|感谢|谢谢|导论|绪论|概述|简介|说明)$",
         re.I,
     )
@@ -356,7 +396,7 @@ def _extract_name_from_lines(lines: list[str], email: str = "") -> str:
         if not line:
             continue
         explicit = re.search(
-            r"(?:教师简介|任课教师|主讲教师|授课教师|课程负责人|主讲人|任课老师|助教)\s*[:：]\s*([^\n|；;]{2,50})",
+            r"(?:教师简介|任课教师|主讲教师|授课教师|课程负责人|主讲人|任课老师|助教)\s*[:：]\s*([^\n|｜；;]{2,50})",
             line,
             re.I,
         )
@@ -366,25 +406,51 @@ def _extract_name_from_lines(lines: list[str], email: str = "") -> str:
             if 2 <= len(val) <= 48 and not noise.match(val):
                 return val
 
-    candidates: list[str] = []
+    # 第二轮：优先识别 “姓名 | 院系/头衔” 经典封面格式（兼容 PDF 中汉字间带空格的“安 泰 经 济 与 管 理 学 院”）
     for raw in lines:
+        line = _clean_line(raw, 120)
+        if "|" in line or "｜" in line:
+            left, right = re.split(r"[|｜]", line, maxsplit=1)
+            left_clean = _EMAIL_RE.sub("", left).strip(" :：,，•·|-")
+            right_compact = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", right)
+            if (
+                left_clean
+                and not noise.match(left_clean)
+                and re.search(r"学院|大学|系|中心|研究院|研究所|教授|副教授|助理教授|博士|老师|ACEM|SJTU|School|University|Department", right_compact, re.I)
+                and re.search(
+                    r"^(?:[\u4e00-\u9fff]{2,4}(?:\s*[（(][A-Za-z .]{2,24}[）)])?|[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}(?:\s*[（(][A-Za-z]{2,16}[）)])?(?:\s*[\u4e00-\u9fff]{2,4})?)$",
+                    left_clean,
+                )
+            ):
+                return left_clean[:60]
+
+    email_idx = next((i for i, raw in enumerate(lines) if email and email in raw), -1)
+    candidates: list[tuple[int, bool, int, str]] = []
+    for idx, raw in enumerate(lines):
         line = _clean_line(raw, 120)
         if not line or re.search(r"微信群|答疑|预约|如有任何问题|随时联系|上课|教室", line):
             continue
         cleaned = _EMAIL_RE.sub("", line)
-        cleaned = re.sub(r"(?:email|e-?mail|邮箱|电话|phone|tel|office|办公室|address|地址)\s*[:：]?.*", "", cleaned, flags=re.I).strip(" :：,，•·|-")
+        cleaned = re.sub(r"(?:email|e-?mail|邮箱|电话|phone|tel|office|办公室|address|地址)\s*[:：]?.*", "", cleaned, flags=re.I).strip(" :：,，•·|-｜")
         if not cleaned or noise.match(cleaned):
             continue
-        first_part = re.split(r"[，,；;]|(?:管理科学|上海交通|博士|硕士|研究生|助理教授|副教授|教授|学院|系)", cleaned, maxsplit=1)[0].strip(" :：•·|-")
+        cleaned_compact = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", cleaned)
+        first_part = re.split(r"[，,；;|｜]|(?:管理科学|上海交通|安泰|博士|硕士|研究生|助理教授|副教授|教授|学院|系)", cleaned_compact, maxsplit=1)[0].strip(" :：•·|-｜")
         if not first_part or noise.match(first_part):
             continue
-        if re.search(r"^(?:[\u4e00-\u9fff]{2,4}(?:\s*[（(][A-Za-z .]{2,24}[）)])?|[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}(?:\s*[（(][A-Za-z]{2,16}[）)])?(?:\s*[\u4e00-\u9fff]{2,4})?)$", first_part):
-            candidates.append(first_part)
-        elif email and email in raw and 2 <= len(first_part) <= 36 and not re.search(r"\d{3,}", first_part):
-            candidates.append(first_part)
+        # 若原行是英文名（含空格），保留原空格版本
+        raw_first = re.split(r"[，,；;|｜]|(?:管理科学|上海交通|安泰|博士|硕士|研究生|助理教授|副教授|教授|学院|系)", cleaned, maxsplit=1)[0].strip(" :：•·|-｜")
+        candidate_val = raw_first if re.search(r"[A-Za-z]", raw_first) and not re.search(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", raw_first) else first_part
+        if not candidate_val or noise.match(candidate_val):
+            continue
+        dist = abs(idx - email_idx) if email_idx >= 0 else idx
+        if re.search(r"^(?:[\u4e00-\u9fff]{2,4}(?:\s*[（(][A-Za-z .]{2,24}[）)])?|[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}(?:\s*[（(][A-Za-z]{2,16}[）)])?(?:\s*[\u4e00-\u9fff]{2,4})?)$", candidate_val):
+            candidates.append((dist, not bool(re.search(r"[\u4e00-\u9fff]", candidate_val)), len(candidate_val), candidate_val))
+        elif email and email in raw and 2 <= len(candidate_val) <= 36 and not re.search(r"\d{3,}", candidate_val):
+            candidates.append((0, not bool(re.search(r"[\u4e00-\u9fff]", candidate_val)), len(candidate_val), candidate_val))
     if candidates:
-        candidates.sort(key=lambda s: (not bool(re.search(r"[\u4e00-\u9fff]", s)), len(s)))
-        return candidates[0][:60]
+        candidates.sort(key=lambda item: (item[0] > 3, item[1], item[0], item[2]))
+        return candidates[0][3][:60]
     return ""
 
 
@@ -434,6 +500,8 @@ def _extract_contacts_from_page(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """从单页/单段正文提取联系人与答疑时间。"""
     text = _normalize_text(text)
+    if _HIDDEN_SLIDE_RE.search(text[:160]):
+        return [], []
     if _PAPER_OR_CASE_PAGE_RE.search(text) or _NON_COURSE_CONTACT_FILE_RE.search(source):
         return [], []
     contacts: list[dict[str, Any]] = []
@@ -520,12 +588,15 @@ def _extract_contacts_from_page(
                             effective_role = "ta"
                         elif is_cover or offices or oh_values or phones:
                             effective_role = "instructor"
+                    office_val = offices[0] if offices else ""
+                    if office_val and name and office_val.endswith(name) and len(office_val) > len(name) + 2:
+                        office_val = office_val[:-len(name)].strip(" ,，|｜:-")
                     contacts.append({
                         "role": effective_role,
                         "name": name,
                         "emails": uniq_emails,
                         "phones": list(dict.fromkeys(phones))[:2],
-                        "office": offices[0] if offices else "",
+                        "office": office_val,
                         "office_hours": "；".join(dict.fromkeys(oh_values))[:200],
                         "evidence": [{
                             "source": source,
@@ -613,7 +684,7 @@ def _extract_schedule_from_page(
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     main_text = _normalize_text(re.split(r"\[演讲者备注\]", text, maxsplit=1)[0])
-    if _PUBLISHER_NOTE_RE.search(main_text[:400]):
+    if _HIDDEN_SLIDE_RE.search(main_text[:160]) or _PUBLISHER_NOTE_RE.search(main_text[:400]):
         return []
     # 纯教师简介/办公室页不包含上课教室（避免把教师办公室“安泰楼 1812”误作上课教室）
     if re.search(r"办公室|办公地点|about\s+me|教师简介|profile", main_text, re.I) and not re.search(
@@ -674,7 +745,7 @@ def _extract_grading_from_page(
     document_id: str,
 ) -> list[dict[str, Any]]:
     main_text = _normalize_text(re.split(r"\[演讲者备注\]", text, maxsplit=1)[0])
-    if _PUBLISHER_NOTE_RE.search(main_text[:400]):
+    if _HIDDEN_SLIDE_RE.search(main_text[:160]) or _PUBLISHER_NOTE_RE.search(main_text[:400]):
         return []
     if not _GRADING_SIGNAL_RE.search(main_text):
         return []
@@ -702,7 +773,12 @@ def _extract_grading_from_page(
                 re.I,
             )
         ):
-            if not re.search(r"利润率|毛利率|增长率|通货膨胀|失业率|利率|准确率|召回率|置信区间|显著性|GDP|CPI|ROI|游客评分|et\s+al\.", ln, re.I):
+            if not re.search(
+                r"利润率|毛利率|增长率|通货膨胀|失业率|利率|准确率|召回率|置信区间|显著性|GDP|CPI|ROI|游客评分|et\s+al\.|"
+                r"Indicator\s+A\s+B|0\.975\s+1\.15|Suppose\s+your\s+efforts",
+                ln,
+                re.I,
+            ):
                 matched_lines.append(ln)
         i += 1
     if not matched_lines:
@@ -731,7 +807,11 @@ def _extract_rules_from_page(
     document_id: str,
 ) -> list[dict[str, Any]]:
     main_text = _normalize_text(re.split(r"\[演讲者备注\]", text, maxsplit=1)[0])
-    if _PUBLISHER_NOTE_RE.search(main_text[:400]) or re.search(r"TO\s+THE\s+INSTRUCTOR|instructor\s+resources|This\s+presentation\s+has\s+lots\s+of\s+data", main_text, re.I):
+    if (
+        _HIDDEN_SLIDE_RE.search(main_text[:160])
+        or _PUBLISHER_NOTE_RE.search(main_text[:400])
+        or re.search(r"TO\s+THE\s+INSTRUCTOR|instructor\s+resources|This\s+presentation\s+has\s+lots\s+of\s+data", main_text, re.I)
+    ):
         return []
     lines = [_clean_line(ln, 240) for ln in main_text.splitlines() if ln.strip()]
     results: list[dict[str, Any]] = []
@@ -750,11 +830,22 @@ def _extract_rules_from_page(
     for ln in merged_lines:
         if len(ln) < 6:
             continue
-        # 跳过纯章节标题或纯编号
+        # 跳过纯章节标题、纯编号或纯小标题
         if re.match(r"^(?:第\s*\d+\s*页|【第\s*\d+|0\.\d+\s|1\.\d+\s|page\s*\.?\s*\d+)", ln, re.I):
             continue
-        # 跳过讲义学科例句（例如数据库的“微信群聊天记录不是DBMS”）
-        if re.search(r"不是\s*DBMS|等同于\s*DBMS|快速判断|数据冗余|数据不一致|并发控制", ln, re.I):
+        if re.fullmatch(r"(?:学术诚信与抄袭|课程群|COURSE\s+GROUP[:：]?\s*课程群|Behavior\s+and\s+academic\s+integrity|课程群二维码)", ln, re.I):
+            continue
+        if ln.endswith(")") and "(" not in ln and len(ln) < 12:
+            continue
+        # 跳过讲义学科例句、课堂判断表格、SQL 语法与示例应用列表
+        if re.search(
+            r"不是\s*DBMS|等同于\s*DBMS|快速判断|数据冗余|数据不一致|并发控制|"
+            r"\|\s*是\s*/\s*不是|\|\s*通常不算\s*\||分散在四个地方|辅导员的\s*Excel|班长的微信群统计|"
+            r"(?<![A-Za-z])(?:GROUP\s+BY|ORDER\s+BY|SELECT\s+\*|CREATE\s+TABLE)(?![A-Za-z])|"
+            r"小红书文案|投资分析助手|职业规划答疑|名义小组技术|易错点\s*\d+",
+            ln,
+            re.I,
+        ):
             continue
         for cat_id, cat_label, pattern in _RULE_CATEGORIES:
             if not pattern.search(ln):
@@ -786,6 +877,8 @@ def _extract_rules_from_page(
 
 def _extract_course_info_from_page(text: str, info: dict[str, Any]) -> None:
     main_text = _normalize_text(re.split(r"\[演讲者备注\]", text, maxsplit=1)[0])
+    if _HIDDEN_SLIDE_RE.search(main_text[:160]):
+        return
     flat = re.sub(r"\s+", " ", main_text)
     if not info.get("course_code"):
         m = re.search(r"(?:课程代码|Course\s*Code)\s*[（(]?[^）)\n]{0,20}[）)]?\s*[:：|]?\s*([A-Z]{2,6}\d{3,5}[A-Z]?)", flat, re.I)
@@ -806,11 +899,13 @@ def _extract_course_info_from_page(text: str, info: dict[str, Any]) -> None:
         if m:
             info["school"] = m.group(1)
     if not info.get("prerequisites"):
-        m = re.search(r"(?:先修课程|\bPrerequisites?\b)\s*[（(]?[^）)\n]{0,20}[）)]?\s*[:：|]\s*([^\n|；;]{2,60})", flat, re.I)
-        if m:
-            val = _clean_line(m.group(1), 60)
-            if val and not re.match(r"^(?:后续课程|post|none|无)$", val, re.I):
-                info["prerequisites"] = val
+        for ln in main_text.splitlines():
+            m = re.search(r"(?:先修课程|\bPrerequisites?\b)\s*[（(]?[^）)\n]{0,20}[）)]?\s*[:：|]\s*([^\n|；;]{2,60})", ln, re.I)
+            if m:
+                val = _clean_line(m.group(1), 60)
+                if val and not re.match(r"^(?:后续课程|post|none|无)$", val, re.I):
+                    info["prerequisites"] = val
+                    break
 
 
 def _merge_contacts(raw_contacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1064,16 +1159,51 @@ def _compact_profile_for_directory(profile: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_SHORT_COURSE_CODE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,6}\d{3,5}[A-Za-z]?)(?![A-Za-z0-9])")
+_ACRONYM_STOPWORDS = frozenset({
+    "课程", "老师", "教师", "助教", "邮箱", "邮件", "教室", "地点", "时间",
+    "考核", "成绩", "评分", "规则", "要求", "作业", "考试", "期末", "期中",
+    "信息", "档案", "大纲", "教材", "答疑", "学期", "本周", "这周", "大学",
+})
+
+
+def _extract_short_course_code(course_code: str) -> str:
+    m = _SHORT_COURSE_CODE_RE.search(course_code or "")
+    return m.group(1).casefold() if m else ""
+
+
+def _is_ordered_cjk_acronym(abbr: str, full_name: str) -> bool:
+    """判断 2-4 字中文简称是否为课程名的保序首字缩写（如 中宏->中级宏观经济学、管会->管理会计）。"""
+    if not (2 <= len(abbr) <= 4) or len(abbr) >= len(full_name):
+        return False
+    if abbr in _ACRONYM_STOPWORDS:
+        return False
+    if not all("\u4e00" <= ch <= "\u9fff" for ch in abbr):
+        return False
+    if abbr[0] != full_name[0]:
+        return False
+    pos = 0
+    for ch in abbr:
+        idx = full_name.find(ch, pos)
+        if idx < 0:
+            return False
+        pos = idx + 1
+    return True
+
+
 def _match_course_score(query: str, course_name: str, course_code: str = "") -> int:
     q = re.sub(r"[\s《》「」“”\"'()（）]+", "", query).casefold()
     name = re.sub(r"[\s《》「」“”\"'()（）]+", "", course_name).casefold()
     code = (course_code or "").strip().casefold()
+    short_code = _extract_short_course_code(course_code)
     if not q or not name:
         return 0
-    if q == name or (code and q == code):
+    if q == name or (code and q == code) or (short_code and q == short_code):
         return 100
     if name in q:
         return 90
+    if short_code and len(short_code) >= 4 and short_code in q:
+        return 88
     if len(q) >= 2 and q in name:
         return 80
     # 去掉“与/和/及/（...）”后的主前缀匹配（如“文本分析”匹配“文本分析与大模型”）
@@ -1082,28 +1212,45 @@ def _match_course_score(query: str, course_name: str, course_code: str = "") -> 
         return 75
     if code and len(code) >= 4 and code in q:
         return 70
+    # 课程名较长前缀出现在含额外修饰词的问句中（如“这学期市场调研”包含“市场调研”）
+    if len(name) >= 3:
+        for plen in range(len(name) - 1, 1, -1):
+            sub = name[:plen]
+            if (plen >= 3 or plen * 2 >= len(name)) and sub not in _ACRONYM_STOPWORDS and sub in q:
+                return 60 + min(plen * 3, 14)
+    # 常见中文课程首字保序简称（如 中宏、管会、数结、马原）
+    if _is_ordered_cjk_acronym(q, name):
+        return 65
     return 0
 
 
-def _extract_course_hint_from_question(question: str) -> str:
-    """从自然问句中剥离基础信息查询词，提取可能的课程简称。"""
+def _extract_course_hints_from_question(question: str) -> list[str]:
+    """从自然问句中剥离学期/时间与基础信息查询词，提取候选课程简称/人名列表。"""
+    cleaned = re.sub(r"\b20\d{2}\s*[-–/]\s*20\d{2}\b", " ", question)
+    cleaned = re.sub(r"\b(?:Fall|Spring|Summer|Winter)\b", " ", cleaned, flags=re.I)
     cleaned = re.sub(
-        r"(?:请问|帮我|查一下|查查|看看|告诉我|想知道|一下|这门课|这门|这个|那个|课程|课的|的)",
+        r"(?:第[一二三四1234]学期|这学期|本学期|上学期|今年|本周|这周|秋季学期|春季学期|夏季学期|秋季|春季|秋冬|春夏|"
+        r"请问|帮我|查一下|查查|看看|告诉我|想知道|一下|这门课|这门|这个|那个|课程|课的|的)",
         " ",
-        question,
+        cleaned,
     )
     cleaned = re.sub(
-        r"(?:老师|教师|教授|任课|主讲|助教|\bTAs?\b|邮箱|邮件|email|e-mail|联系方式|联系|电话|办公室|office\s*hours?|"
-        r"答疑时间|答疑|上课时间|上课地点|教室|地点|位置|考核方式|考核标准|考核|成绩构成|成绩占比|成绩|评分标准|评分|平时分|"
-        r"总评|课程规则|规则|要求|规定|考勤|出勤|请假|迟交|抄袭|微信群|课程群|密码|教材|参考书|基础信息|基本信息|档案|"
-        r"是什么|是啥|在哪|在哪里|怎么算|多少|有哪些|怎么联系|是谁|叫什么)",
+        r"(?:老师|教师|教授|任课|主讲|助教|\bTAs?\b|邮箱|邮件地址|邮件|email|e-?mail|联系方式|联系|电话|办公室|office\s*hours?|"
+        r"答疑时间|答疑安排|答疑|办公时间|上课时间|上课地点|教室|地点|位置|考核方式|考核标准|考核|成绩构成|成绩占比|成绩|评分标准|评分|平时分|"
+        r"总评|期末|期中|考试|占比|比例|权重|课程规则|规则|要求|规定|考勤|出勤|请假|迟交|抄袭|微信群|课程群|密码|教材|参考书|组队|"
+        r"基础信息|基本信息|档案|作业|什么时候|是什么|是啥|在哪上|在哪|在哪里|怎么算|怎么|多少|有哪些|怎么联系|是谁|叫什么)",
         " ",
         cleaned,
         flags=re.I,
     )
-    tokens = [t.strip(" ?？。！!，,；;：:") for t in re.split(r"[\s?？。！!，,；;：:]+", cleaned)]
-    tokens = [t for t in tokens if len(t) >= 2]
-    return tokens[0] if tokens else ""
+    tokens = [t.strip(" ?？。！!，,；;：:和与及") for t in re.split(r"[\s?？。！!，,；;：:]+", cleaned)]
+    return [t for t in dict.fromkeys(tokens) if len(t) >= 2]
+
+
+def _extract_course_hint_from_question(question: str) -> str:
+    """从自然问句中剥离基础信息查询词，提取首选课程简称。"""
+    hints = _extract_course_hints_from_question(question)
+    return hints[0] if hints else ""
 
 
 class CourseProfileStore:
@@ -1163,6 +1310,8 @@ class CourseProfileStore:
                 return relative, new_sha
             # 尊重用户人工编辑过的 course-profile.md
             if previous_sha and _hash(existing) != previous_sha:
+                return relative, previous_sha
+            if not previous_sha and "type: course-profile" not in existing[:200]:
                 return relative, previous_sha
         _atomic_write(target, payload)
         return relative, new_sha
@@ -1243,10 +1392,20 @@ class CourseProfileStore:
                         for tt in tt_courses:
                             tt_name = (tt.course_name or "").strip().casefold()
                             tt_code = (tt.course_code or "").strip().casefold()
+                            tt_short = _extract_short_course_code(tt.course_code or "")
+                            tt_term = (tt.term or "").strip().casefold()
                             for scope, info in extras.items():
-                                if (tt_code and info["course_code"].strip().casefold() == tt_code) or (
-                                    tt_name and info["course"].strip().casefold() == tt_name
-                                ):
+                                info_term = (info["term"] or "").strip().casefold()
+                                if tt_term and info_term and tt_term != info_term:
+                                    continue
+                                info_code = info["course_code"].strip().casefold()
+                                info_short = _extract_short_course_code(info["course_code"])
+                                code_match = bool(
+                                    (tt_code and info_code == tt_code)
+                                    or (tt_short and info_short and tt_short == info_short)
+                                )
+                                name_match = bool(tt_name and info["course"].strip().casefold() == tt_name)
+                                if code_match or name_match:
                                     for s in sessions_by_tt.get(tt.id, []):
                                         if s.classroom or s.day or s.period:
                                             info["timetable"].append({
@@ -1526,7 +1685,7 @@ class CourseProfileStore:
                 )
                 contacts.extend(c_list)
                 schedules.extend(oh_list)
-                if is_logistics or pnum is None or pnum <= 5:
+                if is_logistics or (kind == "courseware_page" and pnum is not None and pnum <= 3):
                     schedules.extend(_extract_schedule_from_page(
                         text, source=source_label, source_kind=kind, page=pnum, document_id=doc.get("id", ""),
                     ))
@@ -1721,6 +1880,24 @@ class CourseProfileStore:
             "contract": PROFILE_CONTRACT,
         }
 
+    def _resolve_profile(
+        self,
+        group: dict[str, Any],
+        state: dict[str, Any],
+        sync_items: dict[str, Any],
+    ) -> dict[str, Any]:
+        key = group["course_key"]
+        fp = self._group_fingerprint(group, sync_items)
+        existing = state.get("courses", {}).get(key)
+        if (
+            isinstance(existing, dict)
+            and existing.get("fingerprint") == fp
+            and existing.get("revision") == PROFILE_REVISION
+            and existing.get("contract") == PROFILE_CONTRACT
+        ):
+            return existing
+        return self._build_profile(group, sync_items, fp)
+
     @scoped_reads
     def get_profile_for_group(
         self,
@@ -1731,36 +1908,23 @@ class CourseProfileStore:
         course: str = "",
         catalog: tuple | None = None,
     ) -> dict[str, Any] | None:
-        """只读获取单门课程档案：优先命中磁盘缓存，缺失或过期时内存即时计算，不写盘。"""
+        """只读获取单门课程档案：须提供明确课程标识，绝不回落到无关首课；尊重人工修改的 course-profile.md。"""
+        if not ((term_id and course_id) or (term and course)):
+            return None
         state = self._load_manifest()
         sync_items = self._load_sync_manifest().get("items", {})
         groups = self._collect_groups(catalog)
-        target = None
+        matches = []
         for group in groups:
-            if term_id and group["term_id"] != term_id:
-                continue
-            if course_id and group["course_id"] != course_id:
-                continue
-            if not (term_id or course_id):
-                if term and group["term"] != term:
-                    continue
-                if course and group["course"] != course:
-                    continue
-            target = group
-            break
-        if target is None:
+            if term_id and course_id:
+                if group["term_id"] == term_id and group["course_id"] == course_id:
+                    matches.append(group)
+            elif term and course:
+                if group["term"] == term and group["course"] == course:
+                    matches.append(group)
+        if len(matches) != 1:
             return None
-        key = target["course_key"]
-        fp = self._group_fingerprint(target, sync_items)
-        existing = state.get("courses", {}).get(key)
-        if (
-            isinstance(existing, dict)
-            and existing.get("fingerprint") == fp
-            and existing.get("revision") == PROFILE_REVISION
-            and existing.get("contract") == PROFILE_CONTRACT
-        ):
-            return existing
-        return self._build_profile(target, sync_items, fp)
+        return self._resolve_profile(matches[0], state, sync_items)
 
     @scoped_reads
     def lookup(
@@ -1792,15 +1956,15 @@ class CourseProfileStore:
             if (not term_id or g["term_id"] == term_id) and (not course_id or g["course_id"] == course_id)
         ]
 
-        # 若未指定精确 course_id，则按 query 定位课程
+        # 若未指定精确 course_id，则按 query 定位课程（支持课程全称、代码、简称及教师/助教姓名反查）
         if not course_id and query.strip():
-            hint = _extract_course_hint_from_question(query) or query.strip()
+            hints = _extract_course_hints_from_question(query) or [query.strip()]
             scored = []
             for g in filtered:
                 code = (g.get("db_extra") or {}).get("course_code", "")
                 score = max(
                     _match_course_score(query, g["course"], code),
-                    _match_course_score(hint, g["course"], code),
+                    *(_match_course_score(h, g["course"], code) for h in hints),
                 )
                 if score > 0:
                     scored.append((score, g))
@@ -1816,7 +1980,30 @@ class CourseProfileStore:
                     id_pairs = {(g["term"], g["course"]) for g in identified}
                     matched = [g for g in matched if (g.get("term_id") and g.get("course_id")) or (g["term"], g["course"]) not in id_pairs]
             else:
-                matched = []
+                # 课程名未直接命中时，按任课教师/助教姓名反查（如“史正煜老师邮箱是什么”）
+                q_norm = re.sub(r"\s+", "", query).casefold()
+                person_matches = []
+                for g in filtered:
+                    prof = self._resolve_profile(g, state, sync_items)
+                    hit = False
+                    for contact in prof.get("contacts") or []:
+                        cname = (contact.get("name") or "").strip()
+                        if not cname:
+                            continue
+                        parts = [p for p in re.findall(r"[\u4e00-\u9fff]{2,4}|[A-Za-z]{3,24}", cname) if len(p) >= 2]
+                        if any(p.casefold() in q_norm for p in parts):
+                            hit = True
+                            break
+                        if any(h.casefold() in cname.casefold() for h in hints if len(h) >= 2):
+                            hit = True
+                            break
+                    if hit:
+                        person_matches.append(g)
+                if person_matches:
+                    term_filtered = [g for g in person_matches if g["term"] and g["term"] in query]
+                    matched = term_filtered or person_matches
+                else:
+                    matched = []
         else:
             matched = filtered
 
@@ -1849,11 +2036,7 @@ class CourseProfileStore:
             # 无任何筛选条件时返回全库课程紧凑档案概览
             overview_items = []
             for g in matched[:20]:
-                fp = self._group_fingerprint(g, sync_items)
-                existing = state.get("courses", {}).get(g["course_key"])
-                prof = existing if (
-                    isinstance(existing, dict) and existing.get("fingerprint") == fp and existing.get("revision") == PROFILE_REVISION
-                ) else self._build_profile(g, sync_items, fp)
+                prof = self._resolve_profile(g, state, sync_items)
                 overview_items.append({
                     "term": prof["term"],
                     "term_id": prof["term_id"],
@@ -1870,14 +2053,7 @@ class CourseProfileStore:
             }
 
         target = matched[0]
-        fp = self._group_fingerprint(target, sync_items)
-        existing = state.get("courses", {}).get(target["course_key"])
-        profile = existing if (
-            isinstance(existing, dict)
-            and existing.get("fingerprint") == fp
-            and existing.get("revision") == PROFILE_REVISION
-            and existing.get("contract") == PROFILE_CONTRACT
-        ) else self._build_profile(target, sync_items, fp)
+        profile = self._resolve_profile(target, state, sync_items)
 
         scanned_names = list(dict.fromkeys(
             str(s.get("source") or "") for s in profile.get("sources_scanned", []) if s.get("source")
@@ -1910,24 +2086,21 @@ class CourseProfileStore:
         return result
 
     @scoped_reads
-    def directory_summaries(self, catalog: tuple | None = None) -> dict[str, dict[str, Any]]:
-        """只读返回每个 course_key 的紧凑课程档案，供 Wiki 目录页快速挂载。"""
+    def directory_summaries(
+        self,
+        catalog: tuple | None = None,
+        *,
+        only_course_keys: set[str] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """只读返回每个 course_key 的紧凑课程档案，供 Wiki 目录页按范围快速挂载（不读取范围外历史课程）。"""
         state = self._load_manifest()
         sync_items = self._load_sync_manifest().get("items", {})
         groups = self._collect_groups(catalog)
         result: dict[str, dict[str, Any]] = {}
         for group in groups:
             key = group["course_key"]
-            fp = self._group_fingerprint(group, sync_items)
-            existing = state.get("courses", {}).get(key)
-            if (
-                isinstance(existing, dict)
-                and existing.get("fingerprint") == fp
-                and existing.get("revision") == PROFILE_REVISION
-                and existing.get("contract") == PROFILE_CONTRACT
-            ):
-                prof = existing
-            else:
-                prof = self._build_profile(group, sync_items, fp)
+            if only_course_keys is not None and key not in only_course_keys:
+                continue
+            prof = self._resolve_profile(group, state, sync_items)
             result[key] = _compact_profile_for_directory(prof)
         return result

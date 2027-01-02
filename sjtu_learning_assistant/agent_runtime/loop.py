@@ -951,11 +951,12 @@ class AgentLoop:
             official = None
         if config_requested:
             campus = None
+        effective_allowed = set(allowed_tools if allowed_tools is not None else self.preset.allowed_tools)
         profile_query = (
             not external_only
             and not (app_help or config_requested or campus or official or material_query or progress_query or assignment_subject(text))
             and course_profile_question(text)
-            and "get_course_profile" in self.preset.allowed_tools
+            and "get_course_profile" in effective_allowed
             and "get_course_profile" in self.tools.names
         )
         if material_query:
@@ -991,7 +992,7 @@ class AgentLoop:
             plans.append(("get_course_profile", {"query": text[:200], "section": course_profile_section(text)}))
         elif (not external_only and (re.search(r'课程|课件|学习|复习|知识|资料|讲义|大作业|考[试点嘛吗么]|作业|教材|笔记|wiki', text, re.I)
               or 'read_compiled_knowledge' in self.preset.allowed_tools and set(self.preset.allowed_tools).issubset({
-                  'browse_knowledge_wiki', 'read_compiled_knowledge', 'list_courses', 'search_knowledge', 'read_course_file_text',
+                  'browse_knowledge_wiki', 'get_course_profile', 'read_compiled_knowledge', 'list_courses', 'search_knowledge', 'read_course_file_text',
                   'list_course_files', 'search_course_files', 'search_course_file_text', 'search_ai_attachments', 'read_ai_attachment_text'}))
               and "browse_knowledge_wiki" in self.preset.allowed_tools and "browse_knowledge_wiki" in self.tools.names):
             if "list_courses" in self.preset.allowed_tools and "list_courses" in self.tools.names:
@@ -1003,7 +1004,9 @@ class AgentLoop:
         lowered = text.casefold()
         if not material_query and not (app_help or config_requested or campus or official) and any(word in lowered for word in ("课程文件", "课件", "资料", "讲义", "文件")):
             plans.append(("get_material_tree", {"limit": 200}))
-        if not (app_help or config_requested or campus or official) and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due")):
+        if (not (app_help or config_requested or campus or official)
+                and any(word in lowered for word in ("截止日期", "截止", "ddl", "作业", "due"))
+                and not (profile_query and not any(word in lowered for word in ("截止日期", "截止", "ddl", "due")))):
             plans.append(("get_deadlines", {"hours": 24 * (14 if course_deadlines_question(text) else 90), "limit": 30}))
         if not profile_query and not (app_help or config_requested or campus or official) and any(word in lowered for word in ("消息", "邮件", "邮箱", "公告", "通知", "作业", "email", "message", "announcement", "assignment")):
             # 不支持模型工具调用时也按用户指定的来源和关键词读全库。
@@ -1096,11 +1099,11 @@ class AgentLoop:
                         elif planned_name == "get_course_profile":
                             planned_args.update(term_id=course["term_id"], course_id=course["course_id"])
                 elif not located_courses and execution.result.get("next_offset") is None:
-                    from sjtu_learning_assistant.course_profile import _extract_course_hint_from_question, _match_course_score
-                    q_hint = _extract_course_hint_from_question(text) or text
+                    from sjtu_learning_assistant.course_profile import _extract_course_hints_from_question, _match_course_score
+                    q_hints = _extract_course_hints_from_question(text) or [text]
                     scored_courses = [
                         (max(_match_course_score(text, item.get("name", ""), item.get("course_code") or ""),
-                             _match_course_score(q_hint, item.get("name", ""), item.get("course_code") or "")), item)
+                             *(_match_course_score(h, item.get("name", ""), item.get("course_code") or "") for h in q_hints)), item)
                         for item in execution.result.get("items", [])
                     ]
                     scored_courses = [(s, item) for s, item in scored_courses if s > 0]
@@ -2105,10 +2108,12 @@ class AgentLoop:
             from .knowledge_route import explicit_md_requested, study_plan_requested
             if study_plan_requested(text):
                 return False
+            exam_scope_asked = bool(re.search(r"考不考|会不会考|(?:会|要|必)考|考[吗嘛么]|考点|考核范围|考试范围|考试内容|不考", text))
+            pure_grading_profile = course_profile_section(text) == "grading" and not exam_scope_asked
             if (course_profile_question(text) and "get_course_profile" in scoped_tools(value)
                     and "get_course_profile" in getattr(self.tools, "names", frozenset())
                     and not PROJECT_QUESTION.search(text) and not explicit_md_requested(text)
-                    and not EXAM_QUESTION.search(text)):
+                    and (not EXAM_QUESTION.search(text) or pure_grading_profile)):
                 return False
             if value.kind not in {'local', 'default'} or not ({'read_compiled_knowledge', 'read_course_file_text'}
                     & set(scoped_tools(value)) & getattr(self.tools, 'names', frozenset())):

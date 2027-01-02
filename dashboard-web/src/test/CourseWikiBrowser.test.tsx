@@ -664,3 +664,33 @@ it("选中课程后立即展示课程基础信息，并可打开完整课程档�
   await within(dialog).findByText(/zyshi05@sjtu\.edu\.cn/);
   expect(mock.mock.calls.at(-1)?.[0]?.page_id).toBe("profile");
 });
+
+it("未关联学期和课程 ID 的孤立 Wiki 分组不显示无效的课程基础信息按钮", async () => {
+  const unlinkedCourse: CourseWikiCourse = {
+    ...course,
+    id: "orphan-group",
+    term_id: "",
+    course_id: "",
+    profile_ref: undefined,
+    profile: undefined,
+  };
+  mock.mockImplementation(async (payload) => {
+    return (
+      payload?.page_id
+        ? {
+            ...page,
+            id: payload.page_id,
+            term_id: "",
+            course_id: "",
+          }
+        : { ...directory, items: [unlinkedCourse] }
+    ) as never;
+  });
+
+  render(<CourseWikiBrowser />);
+  fireEvent.click(await screen.findByRole("button", { name: /实践与认识/ }));
+  const dialog = await screen.findByRole("dialog");
+  expect(
+    within(dialog).queryByRole("button", { name: "课程基础信息" }),
+  ).toBeNull();
+});

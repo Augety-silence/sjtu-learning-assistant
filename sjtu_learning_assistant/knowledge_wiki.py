@@ -2377,13 +2377,16 @@ class CourseWiki:
                           if type(record) is dict and type(record.get("pages")) is list
                           and any(type(page) is dict and page.get("id") == page_id for page in record["pages"])}
             documents = [doc for doc in documents if _document_course(doc)[0] in candidates]
-        groups = self._snapshot((catalog[0], documents, issues, catalog[3]), allow_partial=True)
+        scoped_catalog = (catalog[0], documents, issues, catalog[3])
+        groups = self._snapshot(scoped_catalog, allow_partial=True)
         catalog_complete = not issues and not catalog[3]
         cloud_restored_sync = self._has_cloud_restored_sync_manifest()
         if page_id == "profile":
+            if not (term_id and course_id):
+                raise CompiledKnowledgeError("读取课程基础信息档案需指定准确的 term_id 和 course_id。")
             from sjtu_learning_assistant.course_profile import CourseProfileStore
             profile_store = CourseProfileStore(self.knowledge, output_root=self.root)
-            profile = profile_store.get_profile_for_group(term_id=term_id, course_id=course_id, catalog=catalog)
+            profile = profile_store.get_profile_for_group(term_id=term_id, course_id=course_id, catalog=scoped_catalog)
             if profile is None:
                 raise CompiledKnowledgeError("未找到该课程的基础信息档案。")
             body = profile.get("summary_markdown") or ""
@@ -2425,11 +2428,21 @@ class CourseWiki:
             }
         profile_summaries: dict[str, dict] = {}
         if not page_id and (include_topics == "all" or course_id):
-            try:
-                from sjtu_learning_assistant.course_profile import CourseProfileStore
-                profile_summaries = CourseProfileStore(self.knowledge, output_root=self.root).directory_summaries(catalog)
-            except (CompiledKnowledgeError, OSError, UnicodeError):
-                profile_summaries = {}
+            target_profile_keys = {
+                group["id"]
+                for group in groups
+                if group["term_id"] and group["course_id"]
+                and (not term_id or group["term_id"] == term_id)
+                and (not course_id or group["course_id"] == course_id)
+            }
+            if target_profile_keys:
+                try:
+                    from sjtu_learning_assistant.course_profile import CourseProfileStore
+                    profile_summaries = CourseProfileStore(self.knowledge, output_root=self.root).directory_summaries(
+                        scoped_catalog, only_course_keys=target_profile_keys,
+                    )
+                except (CompiledKnowledgeError, OSError, UnicodeError):
+                    profile_summaries = {}
         items = []
         for group in groups:
             if (term_id and group["term_id"] != term_id) or (course_id and group["course_id"] != course_id):
@@ -2507,7 +2520,7 @@ class CourseWiki:
                               "error_category": record.get("error_category"), "next_retry_at": record.get("retry_at"),
                               "page_id": pages[0]["id"] if pages else None,
                               "map_ref": "map" if pages else None,
-                              "profile_ref": "profile",
+                              "profile_ref": "profile" if (group["term_id"] and group["course_id"]) else None,
                               "topics": [{"id": page["id"], "ref": f"topic:{number}", "title": page["title"], "aliases": page["aliases"]} for number, page in enumerate(pages[1:] if include_topics == "all" else pages[1:7], 1)],
                               "total_topics": max(0, len(pages) - 1),
                               "documents": group["documents"][:6], "document_count": len(group["documents"]),

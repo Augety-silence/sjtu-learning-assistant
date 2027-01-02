@@ -890,10 +890,13 @@ class KnowledgeRoute:
             return ''
         if self.project_message_ready():
             return ''
-        from sjtu_learning_assistant.course_profile import course_profile_question
+        from sjtu_learning_assistant.course_profile import course_profile_question, course_profile_section
+        exam_scope_asked = bool(re.search(r"考不考|会不会考|(?:会|要|必)考|考[吗嘛么]|考点|考核范围|考试范围|考试内容|不考", self.target_question))
+        pure_grading_profile = course_profile_section(self.target_question) == "grading" and not exam_scope_asked
         if (self.profile_reads and course_profile_question(self.target_question)
                 and not self.project_question() and not explicit_md_requested(self.target_question)
-                and not EXAM_QUESTION.search(self.target_question) and not self.sources):
+                and (not EXAM_QUESTION.search(self.target_question) or pure_grading_profile)
+                and not self.sources):
             return ''
         if self.target_question and not self.reads:
             return '本轮尚未读取原始 MD 或课程文件正文，未核实最新问题对应课程；旧课程、目录或历史助手回答不能代替当前来源。'

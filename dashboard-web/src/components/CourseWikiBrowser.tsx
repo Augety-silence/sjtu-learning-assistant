@@ -644,13 +644,18 @@ export function CourseWikiBrowser({
             <section className="wiki-course-profile" aria-label="课程基础信息">
               <div className="wiki-course-profile-head">
                 <h3>{selectedCourse.course} · 课程基础信息</h3>
-                <button
-                  type="button"
-                  className="wiki-profile-full-link"
-                  onClick={() => openProfile(selectedCourse)}
-                >
-                  查看完整档案
-                </button>
+                {Boolean(
+                  selectedCourse.profile_ref === "profile" ||
+                    (selectedCourse.term_id && selectedCourse.course_id),
+                ) && (
+                  <button
+                    type="button"
+                    className="wiki-profile-full-link"
+                    onClick={() => openProfile(selectedCourse)}
+                  >
+                    查看完整档案
+                  </button>
+                )}
               </div>
               <dl className="wiki-course-profile-grid">
                 {!!selectedProfile.contacts.length && (
@@ -931,14 +936,19 @@ export function CourseWikiBrowser({
                     课程概览
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="wiki-map-link"
-                  aria-current={open.id === "profile" ? "page" : undefined}
-                  onClick={() => openProfile(open.course)}
-                >
-                  课程基础信息
-                </button>
+                {Boolean(
+                  open.course.profile_ref === "profile" ||
+                    (open.course.term_id && open.course.course_id),
+                ) && (
+                  <button
+                    type="button"
+                    className="wiki-map-link"
+                    aria-current={open.id === "profile" ? "page" : undefined}
+                    onClick={() => openProfile(open.course)}
+                  >
+                    课程基础信息
+                  </button>
+                )}
                 <nav
                   ref={navigation}
                   className="wiki-reader-topic-navigation"
