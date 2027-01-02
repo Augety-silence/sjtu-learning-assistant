@@ -275,6 +275,8 @@ class CampusBrowser:
         from .campus_web_session import CampusSessionCache
         self.session_cache=session_cache or CampusSessionCache(support_root,profile)
         self.session_ready=False;self.session_pending_site=None;self.session_generation=0
+        self.session_epoch=self.session_cache.account_epoch() if callable(getattr(self.session_cache,'account_epoch',None)) else 0
+        self.known_ja_auth_cookie=None;self.session_sync_pending=False
         self.navigation_generation=0
         self.sso_attempts={};self.sso_last_attempt={};self.sso_scan_pending=False;self.sso_revision=0
         storage_context = 'web' if self.is_tab else context
@@ -290,7 +292,7 @@ class CampusBrowser:
         self.delegate = CampusWebDelegate.alloc().init(); self.delegate.owner = self
         self.views = {}; self.scroll_surfaces = {}; self.window = None; self.web = None; self.clearing = False; self.stopping = False
         self.host_parent = None; self.host_container = None; self.placement = 'hidden' if controlled else 'detached'
-        self.phase = 'opening' if self.is_tab else 'closed'; self.auth='unknown'; self.quality={}
+        self.phase = 'opening'; self.auth='unknown'; self.quality={}
         self.on_host_shutdown=None; self.probe_started=False
         self.automation_world = WebKit.WKContentWorld.worldWithName_('SJTU Campus Automation')
         self.automation_source = Path(__file__).with_name('campus_web_dom.js').read_text(encoding='utf-8')
@@ -495,7 +497,8 @@ class CampusBrowser:
             def apply(current):
                 if self.stopping or self.clearing or generation!=self.session_generation:return
                 if guard and not guard.stable(epoch):self.emit('failed',self.web);return
-                restore,replace=merge_saved_sso_rows(rows,self.cookie_rows(current),saved)
+                current_rows=self.cookie_rows(current)
+                restore,replace=merge_saved_sso_rows(rows,current_rows,saved)
                 if replace:self.session_cache.invalidate_pending()
                 replace=replace or reset_store
                 def inject(current):
@@ -505,12 +508,14 @@ class CampusBrowser:
                         self.emit('failed',self.web);return
                     existing={(str(c.domain()).lstrip('.'),str(c.path()),str(c.name())) for c in current}
                     missing=[r for r in restore if (r['domain'].lstrip('.'),r['path'],r['name']) not in existing]
-                    restore_missing(missing)
+                    from .campus_web_session import ja_auth_cookie_value
+                    restored_ja = ja_auth_cookie_value(restore) or ja_auth_cookie_value(self.cookie_rows(current))
+                    restore_missing(missing, restored_ja)
                 if replace:
                     # 默认共享会话变化：清掉旧隔离网页cookie和localStorage，防止混用旧图书馆token。
                     self.store.removeDataOfTypes_modifiedSince_completionHandler_(WebKit.WKWebsiteDataStore.allWebsiteDataTypes(),Foundation.NSDate.dateWithTimeIntervalSince1970_(0),lambda:inject([]))
                 else:inject(current)
-            def restore_missing(missing):
+            def restore_missing(missing, restored_ja=None):
                 pending=[len(missing)]
                 def ready():
                     if self.stopping or self.clearing or generation!=self.session_generation:return
@@ -518,6 +523,8 @@ class CampusBrowser:
                         try:restored=guard.restored(epoch)
                         except (OSError,ValueError):restored=False
                         if not restored:self.emit('failed',self.web);return
+                    self.session_epoch=epoch
+                    self.known_ja_auth_cookie=restored_ja
                     self.session_ready=True
                     site=self.session_pending_site;self.session_pending_site=None
                     navigation=getattr(self,'session_pending_navigation',None);self.session_pending_navigation=None
@@ -550,28 +557,180 @@ class CampusBrowser:
 
     def checkpoint_session(self, completion=None):
         if self.stopping and completion is None:return
-        if self.clearing or self.session_cache.state=='cleared':
+        if self.clearing:
             if completion:completion()
             return
         if completion:self.session_cache.invalidate_pending()
         generation=self.session_cache.generation
+        login_generation=self.campus_login_generation
+        expected_epoch=getattr(self,'session_epoch',None)
+        previous_ja=getattr(self,'known_ja_auth_cookie',None)
         def received(cookies):
             rows=self.cookie_rows(cookies)
             def save():
-                self.session_cache.save(rows,generation=generation)
-                if self.profile == 'default' and generation == self.session_cache.generation and not self.clearing:
-                    try:
-                        from .campus_sso import CampusSSOService
-                        service = CampusSSOService(self.support_root)
-                        try: service.capture(rows, generation=self.campus_login_generation)
-                        finally: service.close()
-                    except Exception: pass
+                from .campus_web_session import ja_auth_cookie_value, shared_sso_rows
+                try:
+                    if expected_epoch is not None and callable(getattr(self.session_cache, 'account_epoch', None)):
+                        if self.session_cache.account_epoch() != expected_epoch:
+                            AppHelper.callAfter(lambda: completion() if completion else None)
+                            return
+                except Exception:
+                    pass
+                live_ja = ja_auth_cookie_value(rows)
+                shared = shared_sso_rows(self.support_root, self.profile, login_generation, cache=self.session_cache)
+                shared_ja = ja_auth_cookie_value(shared)
+                stale_sso = bool(shared_ja and live_ja != shared_ja and live_ja == previous_ja)
+                fresh_sso = bool(live_ja and live_ja != previous_ja and not stale_sso)
+                if stale_sso:
+                    self.session_cache.save(rows, generation=generation, preserve_existing_sso=True)
+                else:
+                    self.session_cache.save(rows, generation=generation)
+                    if self.profile == 'default' and generation == self.session_cache.generation and not self.clearing:
+                        try:
+                            from .campus_sso import CampusSSOService
+                            service = CampusSSOService(self.support_root)
+                            try: service.capture(rows, generation=login_generation)
+                            finally: service.close()
+                        except Exception: pass
                 def saved():
+                    if not stale_sso and live_ja and not self.stopping and not self.clearing and self.campus_login_generation == login_generation:
+                        self.known_ja_auth_cookie = live_ja
+                    if fresh_sso and self.controlled and self.event_stream is not None and not self.stopping and not self.clearing:
+                        try:
+                            print(json.dumps({'type':'session_updated','site':self.site},ensure_ascii=False),file=self.event_stream,flush=True)
+                        except Exception: pass
+                    elif stale_sso and not self.stopping and not self.clearing:
+                        self.sync_shared_session()
                     if completion:completion()
                     elif not self.stopping and not self.clearing:AppHelper.callLater(3,self.checkpoint_session)
                 AppHelper.callAfter(saved)
             threading.Thread(target=save,daemon=True).start()
         self.store.httpCookieStore().getAllCookies_(received)
+
+    def sync_shared_session(self):
+        """将同档案其它上下文刚捕获的新 jAccount 会话注入当前隔离 WebView。"""
+        if self.stopping or self.clearing or getattr(self, 'session_sync_pending', False):
+            return
+        if not getattr(self, 'session_ready', False) or self.store is None:
+            return
+        self.session_sync_pending = True
+        generation = self.session_generation
+        login_generation = self.campus_login_generation
+        profile = self.profile
+        def read():
+            from .campus_web_session import shared_sso_rows
+            try:
+                rows = shared_sso_rows(self.support_root, profile, login_generation, cache=self.session_cache)
+            except Exception:
+                rows = []
+            AppHelper.callAfter(apply, rows)
+        def finish():
+            self.session_sync_pending = False
+        def apply(rows):
+            if (self.stopping or self.clearing or self.session_generation != generation
+                    or self.campus_login_generation != login_generation or not rows):
+                finish(); return
+            from .campus_web_session import ja_auth_cookie_value
+            fresh_ja = ja_auth_cookie_value(rows)
+            if not fresh_ja or fresh_ja == getattr(self, 'known_ja_auth_cookie', None):
+                finish(); return
+            def replace(cookies):
+                if (self.stopping or self.clearing or self.session_generation != generation
+                        or self.campus_login_generation != login_generation):
+                    finish(); return
+                values = {row['name']: row['value'] for row in rows}
+                matching = [c for c in cookies if str(c.domain()).lstrip('.').lower() == 'jaccount.sjtu.edu.cn'
+                            and str(c.path()) == '/' and str(c.name()) in values]
+                changed = {str(c.name()) for c in matching if str(c.value()) != values[str(c.name())]}
+                prior = [c for c in matching if str(c.name()) in changed]
+                def inject():
+                    pending = [len(rows)]
+                    def done_one():
+                        pending[0] -= 1
+                        if pending[0] == 0:
+                            self.known_ja_auth_cookie = fresh_ja
+                            finish()
+                            self._after_shared_session_sync()
+                    for row in rows:
+                        properties = {
+                            Foundation.NSHTTPCookieDomain: row['domain'],
+                            Foundation.NSHTTPCookiePath: row['path'],
+                            Foundation.NSHTTPCookieName: row['name'],
+                            Foundation.NSHTTPCookieValue: row['value'],
+                            Foundation.NSHTTPCookieSecure: 'TRUE',
+                        }
+                        if row.get('http_only'):
+                            properties['HttpOnly'] = 'TRUE'
+                        cookie = Foundation.NSHTTPCookie.cookieWithProperties_(properties)
+                        if cookie is None:
+                            done_one()
+                        else:
+                            self.store.httpCookieStore().setCookie_completionHandler_(cookie, done_one)
+                if not prior:
+                    inject(); return
+                remaining = [len(prior)]
+                def deleted():
+                    remaining[0] -= 1
+                    if remaining[0] == 0:
+                        inject()
+                for cookie in prior:
+                    self.store.httpCookieStore().deleteCookie_completionHandler_(cookie, deleted)
+            try:
+                self.store.httpCookieStore().getAllCookies_(replace)
+            except Exception:
+                finish()
+        threading.Thread(target=read, daemon=True).start()
+
+    def _after_shared_session_sync(self):
+        if self.stopping or self.clearing or self.web is None or self.rpc_busy or getattr(self, 'canvas_private_navigation', False):
+            return
+        if self.web.isLoading():
+            return
+        url = self.web.URL()
+        parts = urlsplit(str(url.absoluteString())) if url else None
+        host = (parts.hostname or '') if parts else ''
+        if self.site in {'library_seat', 'library_space', 'meeting'}:
+            if host == 'jaccount.sjtu.edu.cn':
+                self.sso_attempts.pop(self.site, None)
+                self.library_auth_probe_url = None
+                self.library_identity_terminal = None
+                self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(SITES[self.site][1])))
+            elif self.auth == 'needs_login' and host == urlsplit(SITES[self.site][1]).hostname:
+                self.sso_attempts.pop(self.site, None)
+                self.library_auth_probe_url = None
+                self.library_identity_terminal = None
+                self.resume_sso(self.web, allow_login=True)
+        elif self.site == 'canvas' and host == 'oc.sjtu.edu.cn' and parts and parts.path in {'/login', '/login/canvas'}:
+            self.sso_attempts.pop('canvas', None)
+            self.resume_sso(self.web)
+        elif self.site == 'questionnaire' and host == 'wj.sjtu.edu.cn' and parts and parts.path == '/user/login':
+            self.sso_attempts.pop('questionnaire', None)
+            self.resume_sso(self.web)
+        elif (self.phase == 'authenticating' or self.auth == 'needs_login') and host == 'jaccount.sjtu.edu.cn' and self.site in SITES:
+            self.sso_attempts.pop(self.site, None)
+            self.web.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(SITES[self.site][1])))
+
+    def sync_login_generation(self, generation, *, clear_sso_cookies=False):
+        if self.stopping or self.clearing or type(generation) is not int or generation < 0:
+            return
+        changed = generation != self.campus_login_generation
+        self.campus_login_generation = generation
+        if not changed and not clear_sso_cookies:
+            return
+        self.known_ja_auth_cookie = None
+        if not clear_sso_cookies or self.store is None:
+            return
+        def clear_old(cookies):
+            if self.stopping or self.clearing:
+                return
+            targets = [c for c in cookies if str(c.domain()).lstrip('.').lower() == 'jaccount.sjtu.edu.cn'
+                       and str(c.path()) == '/' and str(c.name()) in {'JAAuthCookie', 'JATrustCookie'}]
+            for cookie in targets:
+                self.store.httpCookieStore().deleteCookie_completionHandler_(cookie, lambda: None)
+        try:
+            self.store.httpCookieStore().getAllCookies_(clear_old)
+        except Exception:
+            pass
 
     def resume_sso(self, view, remaining=40, revision=None, *, allow_login=None):
         if revision is not None and revision!=self.sso_revision:return
@@ -671,6 +830,21 @@ class CampusBrowser:
             AppHelper.callLater(9,library_checked,None,None,True)
             try:view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(sso_script,{'request':{'allow_login':allow_login}},None,self.automation_world,library_checked)
             except Exception as error:library_checked(None,error)
+            return
+        if (self.site == 'canvas'
+                and parts.hostname == 'oc.sjtu.edu.cn'
+                and parts.path in {'/login', '/login/canvas'}
+                and not getattr(self, 'canvas_private_navigation', False)
+                and getattr(self, 'canvas_connection', None) is None
+                and self.sso_attempts.get('canvas', 0) < 1
+                and getattr(self, 'known_ja_auth_cookie', None)):
+            self.sso_attempts['canvas'] = 1
+            self.sso_last_attempt['canvas'] = time.monotonic()
+            try:
+                view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(
+                    Foundation.NSURL.URLWithString_('https://oc.sjtu.edu.cn/login/openid_connect')))
+            except Exception:
+                pass
             return
         if self.site!='questionnaire':return
         if parts.hostname!='wj.sjtu.edu.cn' or parts.path not in {'/','/questionnaire/list','/user/login'} or self.sso_attempts.get(self.site,0)>=1:return
@@ -908,7 +1082,10 @@ class CampusBrowser:
             return
         self.cancel_canvas_connection()
         if self.clearing: return
-        if not self.session_ready:self.session_pending_site=site;self.show_primary();return
+        if not self.session_ready:
+            self.session_pending_site=site
+            if self.phase in {'closed', 'failed'}: self.phase='opening'
+            self.show_primary();return
         if site not in SITES:
             from .campus_web import is_browser_tab as _is_tab
             if _is_tab(site):
@@ -937,6 +1114,7 @@ class CampusBrowser:
                 else:self.resume_sso(self.web)
             return
         self.site=site
+        self.phase='opening'
         self.library_reload_proof=None
         self.sso_revision+=1;self.sso_scan_pending=False
         self.sso_attempts.pop(site,None)
@@ -1292,8 +1470,24 @@ class CampusBrowser:
             def received(cookies):
                 if self.stopping or self.clearing:return
                 rows = [r for r in self.cookie_rows(cookies) if r['domain'].lstrip('.') in COOKIE_DOMAINS]
-                print(json.dumps({'type': value['command'], 'request_id': value.get('request_id'), 'cookies': rows}), file=self.event_stream, flush=True)
+                def emit_with_shared():
+                    merged = {(r['domain'].lstrip('.').lower(), r['path'], r['name']): r for r in rows}
+                    if 'jaccount.sjtu.edu.cn' in COOKIE_DOMAINS:
+                        from .campus_web_session import shared_sso_rows
+                        try:
+                            for r in shared_sso_rows(self.support_root, self.profile, self.campus_login_generation, cache=self.session_cache):
+                                if r['domain'].lstrip('.').lower() in COOKIE_DOMAINS:
+                                    merged[(r['domain'].lstrip('.').lower(), r['path'], r['name'])] = r
+                        except Exception:
+                            pass
+                    if not self.stopping and not self.clearing:
+                        print(json.dumps({'type': value['command'], 'request_id': value.get('request_id'), 'cookies': list(merged.values())}), file=self.event_stream, flush=True)
+                threading.Thread(target=emit_with_shared, daemon=True).start()
             self.store.httpCookieStore().getAllCookies_(received)
+        elif value.get('command') == 'sync_session':
+            self.sync_shared_session()
+        elif value.get('command') == 'sync_login_generation':
+            self.sync_login_generation(value.get('generation'), clear_sso_cookies=bool(value.get('clear_sso_cookies')))
         elif value.get('command') == 'present':
             self.present_surface(value.get('mode'))
         elif value.get('command') == 'mount':

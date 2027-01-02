@@ -6,21 +6,31 @@ import {
 import { Button } from "@/components/ui/Button";
 import { invoke } from "@/lib/api";
 
-export function CampusConnections({ onComplete }: { onComplete?: () => void }) {
+export function CampusConnections({
+  onComplete,
+  onStatusChange,
+}: {
+  onComplete?: () => void;
+  onStatusChange?: (status: CampusStatus) => void;
+}) {
   const [status, setStatus] = useState<CampusStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [waiting, setWaiting] = useState(false);
+  const applyStatus = (next: CampusStatus) => {
+    setStatus(next);
+    onStatusChange?.(next);
+  };
   const refresh = async () => {
     const next = await invoke<CampusStatus>("campus_sso_status");
-    setStatus(next);
+    applyStatus(next);
     return next;
   };
   useEffect(() => {
     let active = true;
     void invoke<CampusStatus>("campus_sso_status")
       .then((next) => {
-        if (active) setStatus(next);
+        if (active) applyStatus(next);
       })
       .catch(() => {
         if (active) setNotice("校园连接暂不可用。");
@@ -41,7 +51,7 @@ export function CampusConnections({ onComplete }: { onComplete?: () => void }) {
           status: CampusStatus;
           sync?: { status: string };
         }>(action);
-        setStatus(result.status);
+        applyStatus(result.status);
         setNotice(
           result.sync
             ? "云盘与邮箱已连接，后台同步已启动。"
@@ -101,7 +111,7 @@ export function CampusConnections({ onComplete }: { onComplete?: () => void }) {
           title="校园账户登录"
           onClose={() => setWaiting(false)}
           onComplete={(next) => {
-            setStatus(next);
+            applyStatus(next);
             setWaiting(false);
             onComplete?.();
             window.dispatchEvent(new Event("sjtu-campus-configured"));

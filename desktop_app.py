@@ -666,7 +666,7 @@ class DesktopBridge:
             mode=self._service._effective_settings().campus_web_access_mode if hasattr(self,"_service") else "confirm"
             return present(dict(self._campus_browser.status(include_address=True),access_mode=mode))
         if operation == 'mount':return self._campus_browser.mount(payload.get('site'),payload.get('profile','default'),payload.get('rect'),visible=payload.get('visible',True),detached=payload.get('detached',False),revision=payload.get('revision'),lease_ms=payload.get('lease_ms'),viewport=payload.get('viewport'),fit_content=payload.get('fit_content',False))
-        if operation == 'navigate':return self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url'))
+        if operation == 'navigate':return present(self._campus_browser.navigate(payload.get('site'),payload.get('profile','default'),payload.get('action'),payload.get('url')))
         if operation == 'present':
             return present(self._campus_browser.present(payload.get('site'), payload.get('profile', 'default'), payload.get('mode', 'window')))
         if operation == "open":
@@ -2201,13 +2201,36 @@ class DesktopBridge:
         _empty_payload(payload)
         campus = self._campus_service()
         campus.prepare_login('default')
-        self._campus_sso_service().enable_login()
+        sso = self._campus_sso_service()
+        sso.enable_login()
+        # 同步运行中原生宿主的代际，避免断开重连后新登录被旧代际拒绝。
+        if callable(getattr(campus, 'sync_login_generation', None)):
+            campus.sync_login_generation('default', sso.generation())
         # 从官方邮箱入口生成 jasjtumail 登录参数，不重用旧 returl/se。
-        return campus.navigate('mail', 'default', 'url', 'https://mail.sjtu.edu.cn/')
+        result = dict(campus.navigate('mail', 'default', 'url', 'https://mail.sjtu.edu.cn/'))
+        supported = campus.supported is True
+        result['supported'] = supported
+        state = {}
+        if getattr(campus, 'multi_context', False):
+            child = campus.contexts.get(('default', 'mail'))
+            if child is not None:
+                with child.lock:
+                    state = dict(child.states.get('default', {}))
+        else:
+            state = dict(getattr(campus, 'states', {}).get('default', {}))
+        surface_mode = result.get('surface_mode', state.get('surface_mode'))
+        placement = result.get('placement', state.get('placement'))
+        result['presentation'] = ('detached' if surface_mode == 'window' or placement == 'detached'
+            else 'embedded') if supported else 'unavailable'
+        return result
 
     def _campus_sso_disconnect(self, payload):
         _empty_payload(payload)
-        return self._campus_sso_service().disconnect()
+        sso = self._campus_sso_service()
+        result = sso.disconnect()
+        if self._campus_browser is not None and callable(getattr(self._campus_browser, 'sync_login_generation', None)):
+            self._campus_browser.sync_login_generation('default', sso.generation(), clear_sso_cookies=True)
+        return result
 
     def _campus_sso_connect(self, payload):
         _empty_payload(payload)

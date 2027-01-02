@@ -91,8 +91,18 @@
   };
   if (args.operation === 'status') {
     const text = document.body?.innerText ?? '', items = controls();
-    const login = /(?:\/user\/login|\/jaccount\/|\/login(?:[/?]|$))/i.test(location.pathname) || /登录|登入|sign.?in|log.?in/i.test(document.title) || Array.from(document.querySelectorAll('input[type=password]')).some(visible);
-    const authenticated = !login && (/我创建的问卷/.test(text) || items.some(e => /退出登录|注销|log.?out|sign.?out/i.test(label(e))));
+    const host = (location.hostname || '').toLowerCase();
+    const login = host === 'jaccount.sjtu.edu.cn' || /(?:\/user\/login|\/jaccount\/|\/login(?:[/?]|$))/i.test(location.pathname) || /登录|登入|sign.?in|log.?in/i.test(document.title) || Array.from(document.querySelectorAll('input[type=password]')).some(visible);
+    const siteAuthenticated = !login && (
+      (host === 'wj.sjtu.edu.cn' && (/我创建的问卷/.test(text) || /\/questionnaire\/(?:list|edit\/\d+)/.test(location.pathname))) ||
+      (host === 'pan.sjtu.edu.cn' && /(?:个人空间|共享空间|回收站|全部文件)/.test(text)) ||
+      (host === 'mail.sjtu.edu.cn' && /(?:收件箱|写信|发件箱|草稿箱)/.test(text)) ||
+      (host === 'shuiyuan.sjtu.edu.cn' && !!document.querySelector('#current-user, .current-user') && !document.querySelector('.login-button')) ||
+      (host === 'my.sjtu.edu.cn' && /(?:待办|我的应用|交我办|个人中心)/.test(text)) ||
+      (host === 'i.sjtu.edu.cn' && /(?:信息查询|选课|我的课表|学生成绩)/.test(text)) ||
+      (host === 'translate.sjtu.edu.cn' && /(?:开始转录|转录记录|上传音频|新建转录)/.test(text))
+    );
+    const authenticated = !login && (siteAuthenticated || items.some(e => /退出登录|注销|log.?out|sign.?out/i.test(label(e))));
     return JSON.stringify({auth:login ? 'needs_login' : authenticated ? 'signed_in' : 'unknown', quality:{controls:items.length,has_text:!!text.trim(),missing_create_control:text.includes('创建问卷') && !items.some(e => label(e).includes('创建问卷'))}});
   }
   const read = () => {

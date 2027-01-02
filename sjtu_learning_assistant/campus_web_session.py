@@ -332,6 +332,36 @@ try {
 """
 
 
+def is_sso_cookie_row(row):
+    return (isinstance(row, dict)
+            and str(row.get('domain', '')).lstrip('.').lower() == 'jaccount.sjtu.edu.cn'
+            and row.get('path') == '/'
+            and row.get('name') in {'JAAuthCookie', 'JATrustCookie'})
+
+
+def ja_auth_cookie_value(rows):
+    if not isinstance(rows, (list, tuple)):
+        return None
+    for row in rows:
+        if (isinstance(row, dict)
+                and str(row.get('domain', '')).lstrip('.').lower() == 'jaccount.sjtu.edu.cn'
+                and row.get('path') == '/'
+                and row.get('name') == 'JAAuthCookie'
+                and isinstance(row.get('value'), str) and row['value']):
+            return row['value']
+    return None
+
+
+def shared_sso_rows(root, profile, generation, *, cache=None, service_factory=None):
+    """读取同档案当前最新的共享 SSO Cookie；default 优先 CampusSSO，其次加密会话缓存。"""
+    saved = saved_sso_rows(root, profile, generation, service_factory=service_factory)
+    if saved:
+        return saved
+    if cache is not None and callable(getattr(cache, 'sso_rows', None)):
+        return cache.sso_rows()
+    return []
+
+
 def saved_sso_rows(root, profile, generation, *, service_factory=None):
     """备用账户不读取或继承主账户；无网页SSO Cookie时不把OAuth当Cookie。"""
     if profile != 'default': return []
@@ -520,7 +550,23 @@ class CampusSessionCache:
                     self.rows=self._rows(self._decoded());self.state='restored';return [dict(r) for r in self.rows]
             except Exception:self.state='unavailable';return []
 
-    def save(self, rows, *, generation=None):
+    def sso_rows(self):
+        with self.lock:
+            try:
+                if self.path.parent.is_symlink() or self.path.is_symlink():
+                    return []
+                if not self.path.exists():
+                    return []
+                with self._disk_lock():
+                    if self.account_epoch() != self.epoch or not self.path.exists():
+                        return []
+                    rows = self._rows(self._decoded())
+                selected = [dict(r) for r in rows if is_sso_cookie_row(r)]
+                return selected if any(r['name'] == 'JAAuthCookie' for r in selected) else []
+            except Exception:
+                return []
+
+    def save(self, rows, *, generation=None, preserve_existing_sso=False):
         with self.lock:
             if generation is not None and generation!=self.generation:return False
             try:
@@ -528,10 +574,11 @@ class CampusSessionCache:
                     if self.account_epoch()!=self.epoch:self.state='cleared';return False
                     existing=self._decoded() if self.path.exists() else []
                     prior=list(self.rows);self.rows=existing+prior
-                    incoming=self._rows(rows)
+                    filtered_rows=[r for r in rows[:512] if not (preserve_existing_sso and is_sso_cookie_row(r))]
+                    incoming=self._rows(filtered_rows)
                     merged={(r['domain'].lstrip('.').lower(),r['path'],r['name']):r for r in self._rows(existing)}
                     # 显式过期条目表示删除；快照中未出现的其它业务Cookie继续保留。
-                    for row in rows[:512]:
+                    for row in filtered_rows:
                         if isinstance(row,dict) and campus_domain(row.get('domain')) and all(type(row.get(k)) is str for k in ('domain','path','name')):
                             merged.pop((row['domain'].lstrip('.').lower(),row['path'],row['name']),None)
                     merged.update({(r['domain'].lstrip('.').lower(),r['path'],r['name']):r for r in incoming})

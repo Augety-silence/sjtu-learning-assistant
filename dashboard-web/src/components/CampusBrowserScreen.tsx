@@ -17,6 +17,7 @@ import {
   browserWindowRequested,
   type CampusBrowserCapability,
   type CampusBrowserPresentation,
+  campusBrowserContextState,
   campusPresentationEvent,
 } from "@/lib/campusBrowserPresentation";
 import {
@@ -382,9 +383,17 @@ export function CampusBrowserScreen({
             mountedSite,
           );
           if (next != null) setPresentation(next);
+          const currentContext = campusBrowserContextState(
+            status,
+            profile,
+            mountedSite,
+          );
+          const currentPhase = campusBrowserPhase(status, profile, mountedSite);
           setWindowClosed(
             next === "detached" &&
-              campusBrowserPhase(status, profile, mountedSite) === "closed",
+              (currentPhase === "closed" ||
+                currentContext?.visibility === "hidden" ||
+                currentContext?.placement === "hidden"),
           );
           if (next === "unavailable") {
             const message =
@@ -720,6 +729,8 @@ export function CampusBrowserScreen({
           <div
             ref={viewport}
             className="campus-login-viewport"
+            data-campus-site={mountedSite}
+            data-campus-profile={profile}
             aria-label="官方校园网页"
           />
         ) : (

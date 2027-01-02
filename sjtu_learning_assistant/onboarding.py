@@ -199,18 +199,25 @@ class OnboardingService:
 def live_canvas_cookies(campus):
     """读取现有原生宿主 Cookie；不打开网页、不把 Cookie 返回界面。"""
     if campus is None or campus.closed: return None
+    target = campus
     with campus.lock:
-        process = campus.processes.get('default')
-        browser = getattr(process, 'browser', None)
-        if browser is None or browser.stopping or process.poll() is not None: return None
-        generation = browser.session_generation
+        if getattr(campus, 'multi_context', False):
+            child = campus.contexts.get(('default', 'canvas'))
+            if child is None or child.closed:
+                return None
+            target = child
+        with target.lock:
+            process = target.processes.get('default')
+            browser = getattr(process, 'browser', None)
+            if browser is None or browser.stopping or process.poll() is not None: return None
+            generation = browser.session_generation
     if sys.platform == 'win32':
         try:
             rows = browser.live_cookie_rows(timeout=2.0)
         except Exception:
             raise OnboardingError('credential_unavailable') from None
-        with campus.lock:
-            if (campus.closed or campus.processes.get('default') is not process
+        with target.lock:
+            if (campus.closed or target.closed or target.processes.get('default') is not process
                     or browser.stopping or process.poll() is not None
                     or browser.session_generation != generation):
                 return None

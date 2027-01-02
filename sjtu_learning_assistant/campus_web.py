@@ -15,20 +15,21 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 SITES = {
+    'canvas': ('Canvas', 'https://oc.sjtu.edu.cn/'),
+    'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
+    'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
+    'portal': ('交我办', 'https://my.sjtu.edu.cn/'),
+    'teaching': ('教学信息服务网', 'https://i.sjtu.edu.cn/'),
+    'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/questionnaire/list'),
+    'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
+    'transcribe': ('交大转录', 'https://translate.sjtu.edu.cn/ai/ui/transcribe'),
     'library': ('图书馆馆藏', 'https://www.lib.sjtu.edu.cn/'),
     'library_seat': ('图书馆座位', 'https://libseat.sjtu.edu.cn/'),
     'library_space': ('图书馆空间', 'https://libspace.sjtu.edu.cn/'),
     'meeting': ('学生中心会议室', 'https://scseat.sjtu.edu.cn/'),
-    'drive': ('交大云盘', 'https://pan.sjtu.edu.cn/'),
-    'canvas': ('Canvas', 'https://oc.sjtu.edu.cn/'),
-    'mail': ('交大邮箱', 'https://mail.sjtu.edu.cn/'),
-    'questionnaire': ('交大问卷', 'https://wj.sjtu.edu.cn/questionnaire/list'),
-    'community': ('水源社区', 'https://shuiyuan.sjtu.edu.cn/'),
-    'teaching': ('教学信息服务网', 'https://i.sjtu.edu.cn/'),
-    'portal': ('交我办', 'https://my.sjtu.edu.cn/'),
-    'transcribe': ('交大转录', 'https://translate.sjtu.edu.cn/ai/ui/transcribe'),
     'web': ('网页', 'https://example.com/'),
 }
+BACKGROUND_FACILITY_SITES = frozenset({'library_seat', 'library_space', 'meeting'})
 PROFILES = {'default': '默认账户', 'secondary': '备用账户'}
 PHASES = frozenset({'opening', 'loaded', 'needs_login', 'failed', 'blocked', 'clearing', 'cleared', 'closed', 'authenticating'})
 
@@ -153,9 +154,31 @@ class CampusWebService:
         self.foreground = {}
         self.clearing_profiles = set()
         self.closing_contexts = set()
+        self.user_activated_contexts = set()
         self.context_profile = None
         self.page_open_processes = {}
         self.pending_tabs = []
+        self._on_session_updated = None
+
+    def _reconcile_clearing_locked(self, profile):
+        if profile not in self.clearing_profiles:
+            return
+        children = [child for (p, _), child in self.contexts.items() if p == profile]
+        if not children:
+            self.clearing_profiles.discard(profile)
+            return
+        finished = True
+        for child in children:
+            with child.lock:
+                state = child.states.get(profile, {})
+                process = child.processes.get(profile)
+                phase = state.get('phase')
+                exited = process is not None and process.poll() is not None
+                if not exited and phase not in {'cleared', 'closed', 'failed'}:
+                    finished = False
+                    break
+        if finished:
+            self.clearing_profiles.discard(profile)
 
     def for_site(self, site, profile='default', *, allow_tab=False):
         site = validate_context(site) if allow_tab else validate_site(site)
@@ -165,6 +188,7 @@ class CampusWebService:
                 raise CampusWebError('网页业务上下文不匹配。', category='conflict')
             return self
         with self.lock:
+            self._reconcile_clearing_locked(profile)
             if self.closed or profile in self.clearing_profiles or (profile, site) in self.closing_contexts:
                 raise CampusWebError('校园网页已关闭或账户正在清除。', category='cancelled')
             key = (profile, site)
@@ -176,6 +200,7 @@ class CampusWebService:
                 child = CampusWebService(self.root, launcher=self.launcher, supported=self.supported, context_id=site)
                 child.cloud_binding = self.cloud_binding
                 child.context_profile = profile
+                child._on_session_updated = lambda prof, src_site: self.sync_session(prof, exclude_site=src_site)
                 self.contexts[key] = child
             return self.contexts[key]
 
@@ -217,9 +242,82 @@ class CampusWebService:
             previous = self.contexts.get((profile, self.foreground.get(profile)))
             if previous is not None and previous is not child:
                 self._hide_child(previous, profile)
+            self.user_activated_contexts.add((profile, site))
             self.foreground[profile] = site
             self._refresh_foreground(profile)
         return dict(status='active', site=site, context=site, profile=profile)
+
+    def sync_session(self, profile='default', *, exclude_site=None):
+        """将同一档案刚捕获的新 SSO 会话同步到其它已打开的隔离上下文。"""
+        profile = validate_profile(profile)
+        if self.multi_context:
+            with self.lock:
+                if self.closed or profile in self.clearing_profiles:
+                    return dict(status='skipped', profile=profile, synced=0)
+                targets = [
+                    (s, child) for (p, s), child in self.contexts.items()
+                    if p == profile and s != exclude_site and (p, s) not in self.closing_contexts
+                ]
+            synced = 0
+            for target_site, child in targets:
+                with child.lock:
+                    process = child.processes.get(profile)
+                    state = child.states.get(profile, {})
+                    if (child.closed or process is None or process.poll() is not None
+                            or state.get('phase') in {'clearing', 'cleared', 'closed', 'failed'}):
+                        continue
+                    try:
+                        child._send(profile, 'sync_session', target_site)
+                        synced += 1
+                    except CampusWebError:
+                        pass
+            return dict(status='synced', profile=profile, synced=synced)
+        with self.lock:
+            process = self.processes.get(profile)
+            state = self.states.get(profile, {})
+            site = state.get('site', self.context_id or 'mail')
+            if (self.closed or process is None or process.poll() is not None
+                    or state.get('phase') in {'clearing', 'cleared', 'closed', 'failed'}):
+                return dict(status='skipped', profile=profile, synced=0)
+            try:
+                self._send(profile, 'sync_session', site)
+                return dict(status='synced', profile=profile, synced=1)
+            except CampusWebError:
+                return dict(status='skipped', profile=profile, synced=0)
+
+    def sync_login_generation(self, profile='default', generation=None, *, clear_sso_cookies=False):
+        """断开/重连校园登录时同步运行中原生宿主的代际，避免新登录被旧代际拒绝。"""
+        profile = validate_profile(profile)
+        if type(generation) is not int or generation < 0:
+            return dict(status='skipped', profile=profile, updated=0)
+        if self.multi_context:
+            with self.lock:
+                if self.closed:
+                    return dict(status='skipped', profile=profile, updated=0)
+                targets = [
+                    (s, child) for (p, s), child in self.contexts.items()
+                    if p == profile and (p, s) not in self.closing_contexts
+                ]
+            updated = 0
+            for target_site, child in targets:
+                res = child.sync_login_generation(profile, generation, clear_sso_cookies=clear_sso_cookies)
+                updated += res.get('updated', 0)
+            return dict(status='synced', profile=profile, updated=updated)
+        with self.lock:
+            process = self.processes.get(profile)
+            state = self.states.get(profile, {})
+            site = state.get('site', self.context_id or 'mail')
+            if (self.closed or process is None or process.poll() is not None
+                    or state.get('phase') in {'clearing', 'cleared', 'closed', 'failed'}):
+                return dict(status='skipped', profile=profile, updated=0)
+            try:
+                self._send(profile, 'sync_login_generation', site, {
+                    'generation': generation,
+                    'clear_sso_cookies': bool(clear_sso_cookies),
+                })
+                return dict(status='synced', profile=profile, updated=1)
+            except CampusWebError:
+                return dict(status='skipped', profile=profile, updated=0)
 
     def close_context(self, site, profile='default'):
         site = validate_context(site); profile = validate_profile(profile)
@@ -238,8 +336,21 @@ class CampusWebService:
         finally:
             with self.lock:
                 self.contexts.pop(key, None); self.closing_contexts.discard(key)
+                self.user_activated_contexts.discard(key)
                 if self.foreground.get(profile) == site:
-                    replacement = next((s for p, s in self.contexts if p == profile and not is_browser_tab(s)), None)
+                    replacement = next(
+                        (s for p, s in self.contexts
+                         if p == profile and not is_browser_tab(s)
+                         and (p, s) in self.user_activated_contexts),
+                        None,
+                    )
+                    if replacement is None:
+                        replacement = next(
+                            (s for p, s in self.contexts
+                             if p == profile and not is_browser_tab(s)
+                             and s not in BACKGROUND_FACILITY_SITES),
+                            None,
+                        )
                     if replacement is None: self.foreground.pop(profile, None)
                     else: self.foreground[profile] = replacement
                     self._refresh_foreground(profile)
@@ -287,13 +398,23 @@ class CampusWebService:
         if self.multi_context:
             with self.lock:
                 children = tuple(self.contexts.items()); foreground = dict(self.foreground)
+                activated = frozenset(self.user_activated_contexts)
             contexts = []
             browser_tabs = []
             pending_tabs = []
             canvas = dict(self.canvas_connection); probe = self.latest_canvas_probe
             for (profile, site), child in children:
                 result = child.status(include_address=include_address)
-                rows = [dict(row, context=site) for row in result['states'] if row['profile'] == profile]
+                background_only = (
+                    not is_browser_tab(site)
+                    and site in BACKGROUND_FACILITY_SITES
+                    and (profile, site) not in activated
+                    and foreground.get(profile) != site
+                )
+                rows = [
+                    dict(row, context=site, **({'background_only': True} if background_only else {}))
+                    for row in result['states'] if row['profile'] == profile
+                ]
                 if is_browser_tab(site):
                     browser_tabs.extend(rows)
                     with child.lock:
@@ -307,7 +428,7 @@ class CampusWebService:
             with self.lock:
                 for profile in tuple(self.clearing_profiles):
                     relevant = [row for row in all_rows if row['profile'] == profile]
-                    if relevant and all(row['phase'] in {'cleared','closed'} for row in relevant):
+                    if not relevant or all(row['phase'] in {'cleared','closed','failed'} for row in relevant):
                         self.clearing_profiles.discard(profile)
                 for profile in PROFILES: self._refresh_foreground(profile)
             return dict(supported=self.supported, profiles=[dict(id=k,label=v) for k,v in PROFILES.items()],
@@ -403,6 +524,19 @@ class CampusWebService:
                             if pending and pending[0] is process:
                                 pending[2]['result'] = result
                                 pending[1].set()
+                        continue
+                    if isinstance(value, dict) and value.get('type') == 'session_updated':
+                        with self.lock:
+                            callback = (
+                                self._on_session_updated
+                                if not self.closed and self.processes.get(profile) is process
+                                and self.states.get(profile, {}).get('phase') != 'clearing'
+                                else None
+                            )
+                            source_site = self.context_id or self.states.get(profile, {}).get('site')
+                        if callable(callback):
+                            try: callback(profile, source_site)
+                            except Exception: pass
                         continue
                     if isinstance(value, dict) and value.get('type') == 'new_tab_request':
                         target_url = value.get('url')

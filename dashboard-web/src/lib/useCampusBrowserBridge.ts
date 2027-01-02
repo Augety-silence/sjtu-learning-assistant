@@ -25,7 +25,10 @@ let viewportRevision = 0;
 
 // Keep uncancelable bridge work counted after the UI timeout. A hide can bypass
 // one stuck visible update; all later updates coalesce into the latest revision.
-function mountWriter(onError: (error: unknown, owner: object) => void) {
+function mountWriter(
+  onError: (error: unknown, owner: object) => void,
+  onSuccess?: (owner: object) => void,
+) {
   let running = false;
   let hiding = false;
   let latest: { payload: Mount; owner: object } | undefined;
@@ -47,10 +50,16 @@ function mountWriter(onError: (error: unknown, owner: object) => void) {
       else running = false;
       flush();
     };
-    void invoke("campus_web_mount", payload).then(release, (error) => {
-      onError(error, owner);
-      release();
-    });
+    void invoke("campus_web_mount", payload).then(
+      () => {
+        if (!hidden) onSuccess?.(owner);
+        release();
+      },
+      (error) => {
+        onError(error, owner);
+        release();
+      },
+    );
   };
   const write = (payload: Mount, owner: object) => {
     latest = { payload, owner };
@@ -78,6 +87,7 @@ export function useCampusBrowserBridge<
   profile,
   onStatus,
   onError,
+  onMountSuccess,
 }: {
   viewport: RefObject<HTMLDivElement | null>;
   active: boolean;
@@ -86,9 +96,10 @@ export function useCampusBrowserBridge<
   profile: string;
   onStatus: (value: T, requestedSite: string) => void;
   onError: (message: string) => void;
+  onMountSuccess?: () => void;
 }) {
-  const callbacks = useRef({ onStatus, onError });
-  callbacks.current = { onStatus, onError };
+  const callbacks = useRef({ onStatus, onError, onMountSuccess });
+  callbacks.current = { onStatus, onError, onMountSuccess };
   const live = useRef(true);
   const mountContext = useRef({ active, nativeVisible, site, profile });
   if (
@@ -104,21 +115,32 @@ export function useCampusBrowserBridge<
   const reads = useRef(createBoundedReadPool(10_000));
   const writer = useRef<ReturnType<typeof mountWriter> | null>(null);
   if (!writer.current)
-    writer.current = mountWriter((error, requestedOwner) => {
-      if (
-        live.current &&
-        mountContext.current.active &&
-        mountContext.current.nativeVisible &&
-        !browserWindowRequested(
-          mountContext.current.profile,
-          mountContext.current.site,
-        ) &&
-        mountContext.current === requestedOwner
-      )
-        callbacks.current.onError(
-          error instanceof Error ? error.message : "网页面板打开失败。",
-        );
-    });
+    writer.current = mountWriter(
+      (error, requestedOwner) => {
+        if (
+          live.current &&
+          mountContext.current.active &&
+          mountContext.current.nativeVisible &&
+          !browserWindowRequested(
+            mountContext.current.profile,
+            mountContext.current.site,
+          ) &&
+          mountContext.current === requestedOwner
+        )
+          callbacks.current.onError(
+            error instanceof Error ? error.message : "网页面板打开失败。",
+          );
+      },
+      (requestedOwner) => {
+        if (
+          live.current &&
+          mountContext.current.active &&
+          mountContext.current.nativeVisible &&
+          mountContext.current === requestedOwner
+        )
+          callbacks.current.onMountSuccess?.();
+      },
+    );
   useEffect(() => {
     live.current = true;
     return () => {
@@ -142,7 +164,38 @@ export function useCampusBrowserBridge<
         writer.current?.discard(profile, site);
         return;
       }
-      if (document.querySelector(".campus-login-viewport")) return;
+      const loginViewport = document.querySelector<HTMLElement>(
+        ".campus-login-viewport",
+      );
+      if (loginViewport) {
+        const sameTarget =
+          loginViewport.dataset.campusProfile === profile &&
+          loginViewport.dataset.campusSite === site;
+        if (!sameTarget && mounted.current) {
+          mounted.current = false;
+          viewportRevision = Math.max(Date.now(), viewportRevision + 1);
+          writer.current?.write(
+            {
+              site,
+              profile,
+              lease_ms: 4000,
+              rect: lastRect.current,
+              viewport: {
+                width: Math.max(1, window.innerWidth || 1),
+                height: Math.max(1, window.innerHeight || 1),
+              },
+              fit_content: true,
+              visible: false,
+              detached: false,
+              revision: viewportRevision,
+            },
+            owner,
+          );
+        } else {
+          mounted.current = false;
+        }
+        return;
+      }
       if (visible && capability.current !== "embedded") return;
       if (!visible && !mounted.current) return;
       if (!viewport.current && visible) return;
@@ -312,13 +365,15 @@ export function useCampusBrowserBridge<
     };
     const observer = new ResizeObserver(schedule);
     if (viewport.current) observer.observe(viewport.current);
-    let hadModal = Boolean(
-      document.querySelector('[role="dialog"],[aria-modal="true"]'),
-    );
-    const mutations = new MutationObserver(() => {
-      const current = Boolean(
-        document.querySelector('[role="dialog"],[aria-modal="true"]'),
+    const hasBlocker = () =>
+      Boolean(
+        document.querySelector(
+          '[role="dialog"],[aria-modal="true"],.campus-login-viewport',
+        ),
       );
+    let hadModal = hasBlocker();
+    const mutations = new MutationObserver(() => {
+      const current = hasBlocker();
       if (current !== hadModal) {
         hadModal = current;
         schedule();

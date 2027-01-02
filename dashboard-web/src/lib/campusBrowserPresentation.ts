@@ -10,6 +10,8 @@ export type CampusBrowserContext = {
   context?: string;
   placement?: string;
   surface_mode?: "window" | "embedded" | "hidden";
+  visibility?: "visible" | "hidden";
+  background_only?: boolean;
   presentation?: CampusBrowserPresentation;
   phase?: string;
 };

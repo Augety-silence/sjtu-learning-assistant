@@ -238,6 +238,8 @@ export function SchoolModelAPI({
         throw new Error("未确认官方页面已打开，请重试或在系统浏览器打开申请。");
       localStorage.setItem("sjtu.ai.browser-site", result.site);
       localStorage.setItem("sjtu.ai.browser-open", "true");
+      localStorage.setItem("sjtu.campus.panel-open", "true");
+      localStorage.setItem("sjtu.campus.panel-tab", "browser");
       window.location.hash = "/ai-chat";
       window.dispatchEvent(new Event("sjtu-open-ai-browser"));
     } catch (reason) {

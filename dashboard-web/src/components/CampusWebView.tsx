@@ -21,6 +21,7 @@ import { invoke, openExternal } from "@/lib/api";
 import {
   browserProfilePresentation,
   type CampusBrowserCapability,
+  campusBrowserContextState,
 } from "@/lib/campusBrowserPresentation";
 import { presentCampusBrowser } from "@/lib/campusBrowserWindow";
 import { runWithSystemBrowser } from "@/lib/inAppBrowser";
@@ -39,6 +40,7 @@ type Snapshot = Omit<CampusBrowserCapability, "states"> & {
     phase: string;
     host: string;
     placement?: string;
+    visibility?: "visible" | "hidden";
     surface_mode?: "window" | "embedded" | "hidden";
   }[];
   platform_scope: string;
@@ -166,7 +168,6 @@ export function CampusWebView() {
           清除网页登录态
         </V2Button>
       </div>
-      <CampusFacilitiesView profile={profile} />
       {snapshot && !browserAvailable && (
         <p className="campus-web-note">{snapshot.platform_scope}</p>
       )}
@@ -182,6 +183,22 @@ export function CampusWebView() {
       <div className="campus-web-grid">
         {snapshot?.sites.map((site) => {
           const Icon = icons[site.id as keyof typeof icons] ?? BookOpen;
+          const siteState =
+            campusBrowserContextState(snapshot, profile, site.id) ??
+            (state?.site === site.id ? state : undefined);
+          const sitePresentation = browserProfilePresentation(
+            snapshot,
+            profile,
+            null,
+            true,
+            site.id,
+          );
+          const siteDetached = sitePresentation === "detached";
+          const siteWindowClosed =
+            siteDetached &&
+            (siteState?.phase === "closed" ||
+              siteState?.visibility === "hidden" ||
+              siteState?.placement === "hidden");
           return (
             <section className="campus-web-card" key={site.id}>
               <div className="campus-web-card-title">
@@ -211,23 +228,18 @@ export function CampusWebView() {
                           site.id,
                           profile,
                           "window",
-                          state?.site !== site.id,
+                          siteState?.site !== site.id,
                         ),
                       )
                     }
                   >
                     <ArrowUpRight size={15} />
-                    {state?.site === site.id &&
-                    state.phase === "closed" &&
-                    browserProfilePresentation(snapshot, profile) === "detached"
-                      ? "重新打开窗口"
-                      : "独立窗口打开"}
+                    {siteWindowClosed ? "重新打开窗口" : "独立窗口打开"}
                   </V2Button>
                 )}
                 {browserAvailable &&
-                  state?.site === site.id &&
-                  browserProfilePresentation(snapshot, profile) ===
-                    "detached" && (
+                  siteState?.site === site.id &&
+                  siteDetached && (
                     <V2Button
                       disabled={busy}
                       onClick={() =>
@@ -301,6 +313,7 @@ export function CampusWebView() {
           }
         </p>
       )}
+      <CampusFacilitiesView profile={profile} />
       {browserSite && (
         <CampusBrowserScreen
           site={browserSite.id}

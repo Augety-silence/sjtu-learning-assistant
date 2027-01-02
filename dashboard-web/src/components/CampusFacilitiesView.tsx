@@ -131,6 +131,7 @@ export function CampusFacilitiesView({
     setRoomLabel("");
   }, [profile]);
   useEffect(() => {
+    if (!active) return;
     sequence.current++;
     setResponse(null);
     setCheckResult(null);
@@ -146,7 +147,7 @@ export function CampusFacilitiesView({
     }, 120000);
     return () => uiClock.clearInterval(timer);
     // The date is an editable draft; only an explicit query applies changes.
-  }, [tab, request]);
+  }, [active, tab, request]);
   const campuses = campusMenu;
   const officialSite =
     tab === "rooms" ||

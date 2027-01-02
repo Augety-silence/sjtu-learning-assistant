@@ -10,7 +10,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { AIFloatingMenu } from "@/components/AIFloatingMenu";
 import { ShuiyuanPanel } from "@/components/ShuiyuanPanel";
-import { type AIWebsiteRequest, aiWebsites } from "@/lib/aiWebsiteNavigation";
+import {
+  type AIWebsiteRequest,
+  aiWebsites,
+  DEFAULT_BROWSER_SITE,
+  isTransientFacilitySite,
+} from "@/lib/aiWebsiteNavigation";
 import { invoke } from "@/lib/api";
 import {
   browserProfilePresentation,
@@ -36,6 +41,8 @@ type PageState = {
   auth?: string;
   placement?: string;
   surface_mode?: "window" | "embedded" | "hidden";
+  visibility?: "visible" | "hidden";
+  background_only?: boolean;
   quality?: {
     controls: number;
     has_text: boolean;
@@ -51,8 +58,14 @@ type Snapshot = Omit<CampusBrowserCapability, "states" | "contexts"> & {
 };
 const initialSites = aiWebsites;
 function savedSite() {
-  const stored = readBrowserPreference("sjtu.ai.browser-site", "drive");
-  return initialSites.some((item) => item.id === stored) ? stored : "drive";
+  const stored = readBrowserPreference(
+    "sjtu.ai.browser-site",
+    DEFAULT_BROWSER_SITE,
+  );
+  if (isTransientFacilitySite(stored)) return DEFAULT_BROWSER_SITE;
+  return initialSites.some((item) => item.id === stored)
+    ? stored
+    : DEFAULT_BROWSER_SITE;
 }
 const authLabels: Record<string, string> = {
   signed_in: "已登录",
@@ -111,6 +124,14 @@ export function AIBrowserPanel({
   const pendingSelection = useRef<string | null>(null);
   const [mode, setMode] = useState("full");
   const [error, setError] = useState("");
+  const errorSource = useRef<"mount" | "action" | null>(null);
+  const setPanelError = (
+    message: string,
+    source: "mount" | "action" | null,
+  ) => {
+    errorSource.current = message ? source : null;
+    setError(message);
+  };
   const [optionsOpen, setOptionsOpen] = useState(false);
   useEffect(() => {
     if (!active || communityReading) setOptionsOpen(false);
@@ -123,7 +144,8 @@ export function AIBrowserPanel({
     (page) =>
       page.profile === profile &&
       typeof page.site === "string" &&
-      !["closed", "failed"].includes(page.phase),
+      !["closed", "failed"].includes(page.phase) &&
+      (!page.background_only || page.site === site),
   );
   const currentUrl =
     state?.display_url ||
@@ -159,7 +181,7 @@ export function AIBrowserPanel({
       actionContext.current === owner &&
       actionRevisions.current.get(operation) === revision;
     if (!isCurrent()) return false;
-    setError("");
+    setPanelError("", null);
     try {
       await invoke(operation, args);
       if (!isCurrent()) return false;
@@ -167,7 +189,10 @@ export function AIBrowserPanel({
       return true;
     } catch (reason) {
       if (isCurrent())
-        setError(reason instanceof Error ? reason.message : failureMessage);
+        setPanelError(
+          reason instanceof Error ? reason.message : failureMessage,
+          "action",
+        );
       return false;
     }
   };
@@ -200,7 +225,7 @@ export function AIBrowserPanel({
       actionContext.current = { active, site: next, profile: account };
       setSite(next);
       setProfile(account);
-      setError("");
+      setPanelError("", null);
       setOptionsOpen(false);
       addressEditing.current = false;
       if (next !== "community") setCommunityReading(false);
@@ -225,9 +250,11 @@ export function AIBrowserPanel({
     )
       return;
     pendingSelection.current = selection;
+    requestedSite.current = next;
     void action("campus_web_open", { site: next, profile: account }).then(
       (ok) => {
         if (ok) openedSelection.current = selection;
+        else if (requestedSite.current === next) requestedSite.current = null;
         if (pendingSelection.current === selection)
           pendingSelection.current = null;
       },
@@ -236,7 +263,9 @@ export function AIBrowserPanel({
   useEffect(() => {
     const chosen = initialSites.find((item) => item.id === site);
     if (!chosen || (profile !== "default" && profile !== "secondary")) return;
-    writeBrowserPreference("sjtu.ai.browser-site", site);
+    if (!isTransientFacilitySite(site)) {
+      writeBrowserPreference("sjtu.ai.browser-site", site);
+    }
     writeBrowserPreference("sjtu.ai.browser-profile", profile);
     websiteChanged.current?.({ site: chosen.id, profile });
   }, [site, profile]);
@@ -246,7 +275,10 @@ export function AIBrowserPanel({
     nativeVisible: !communityReading,
     site,
     profile,
-    onError: setError,
+    onError: (message) => setPanelError(message, "mount"),
+    onMountSuccess: () => {
+      if (errorSource.current === "mount") setPanelError("", null);
+    },
     onStatus: (value) => {
       if (
         typeof value?.supported !== "boolean" ||
@@ -265,7 +297,7 @@ export function AIBrowserPanel({
             typeof item.site !== "string",
         )
       ) {
-        setError("网页状态暂不可用，请重试。");
+        setPanelError("网页状态暂不可用，请重试。", "mount");
         return;
       }
       setSnapshot(value);
@@ -286,19 +318,30 @@ export function AIBrowserPanel({
         ["opening", "loaded", "authenticating"].includes(current.phase)
       ) {
         openedSelection.current = `${profile}:${current.site}`;
+        if (
+          errorSource.current === "mount" &&
+          current.site === site &&
+          ["loaded", "authenticating"].includes(current.phase)
+        ) {
+          setPanelError("", null);
+        }
       }
       if (current?.site && current.site !== site) {
         setCommunityReading(false);
         setSite(current.site);
-        writeBrowserPreference("sjtu.ai.browser-site", current.site);
+        if (!isTransientFacilitySite(current.site)) {
+          writeBrowserPreference("sjtu.ai.browser-site", current.site);
+        }
       }
     },
   });
   useEffect(() => {
     onCommunityChange?.(site === "community");
   }, [site, onCommunityChange]);
-  const chooseMode = (next: string) =>
+  const chooseMode = (next: string) => {
+    if (next === mode) return;
     void action("campus_web_access", { mode: next }, () => setMode(next));
+  };
   const selectPage = async (next: string) => {
     if (!(await action("campus_web_activate", { site: next, profile }))) return;
     // 切页保留原生展示模式；旧快照不能抢回 AI 刚打开的独立窗口。
@@ -307,7 +350,10 @@ export function AIBrowserPanel({
     actionContext.current = { active, site: next, profile };
     setCommunityReading(false);
     setSite(next);
-    writeBrowserPreference("sjtu.ai.browser-site", next);
+    setOptionsOpen(false);
+    if (!isTransientFacilitySite(next)) {
+      writeBrowserPreference("sjtu.ai.browser-site", next);
+    }
   };
   const closePage = async (next: string) => {
     if (!(await action("campus_web_close_context", { site: next, profile })))
@@ -329,7 +375,11 @@ export function AIBrowserPanel({
     }
   };
   const detached = browser.presentation === "detached";
-  const windowClosed = detached && state?.phase === "closed";
+  const windowClosed =
+    detached &&
+    (state?.phase === "closed" ||
+      state?.visibility === "hidden" ||
+      state?.placement === "hidden");
   return (
     <>
       <section
@@ -365,6 +415,10 @@ export function AIBrowserPanel({
                 }
               >
                 <span className="ai-browser-status-dot" />
+                {(state?.auth === "needs_login" ||
+                  state?.phase === "authenticating") && (
+                  <span className="ai-browser-status-pill">需登录</span>
+                )}
               </span>
             </button>
             {!embedded && (
@@ -541,7 +595,10 @@ export function AIBrowserPanel({
                     actionContext.current = { active, site: next, profile };
                     setCommunityReading(false);
                     setSite(next);
-                    writeBrowserPreference("sjtu.ai.browser-site", next);
+                    setOptionsOpen(false);
+                    if (!isTransientFacilitySite(next)) {
+                      writeBrowserPreference("sjtu.ai.browser-site", next);
+                    }
                   }}
                 >
                   {(snapshot?.sites || initialSites).map((s) => (
@@ -556,7 +613,18 @@ export function AIBrowserPanel({
                 <select
                   aria-label="浏览器账户"
                   value={profile}
-                  onChange={(event) => setProfile(event.target.value)}
+                  onChange={(event) => {
+                    const nextProfile = event.target.value;
+                    requestedSite.current = site;
+                    actionContext.current = {
+                      active,
+                      site,
+                      profile: nextProfile,
+                    };
+                    setPanelError("", null);
+                    setProfile(nextProfile);
+                    setOptionsOpen(false);
+                  }}
                 >
                   <option value="default">默认账户</option>
                   <option value="secondary">备用账户</option>

@@ -1,14 +1,27 @@
 export const aiWebsites = [
-  { id: "drive", label: "交大云盘" },
-  { id: "questionnaire", label: "交大问卷" },
   { id: "canvas", label: "Canvas" },
   { id: "mail", label: "交大邮箱" },
+  { id: "drive", label: "交大云盘" },
+  { id: "portal", label: "交我办" },
+  { id: "teaching", label: "教学信息服务网" },
+  { id: "questionnaire", label: "交大问卷" },
   { id: "community", label: "水源社区" },
+  { id: "transcribe", label: "交大转录" },
   { id: "library", label: "图书馆馆藏" },
-  { id: "library_seat", label: "图书馆选座" },
+  { id: "library_seat", label: "图书馆座位" },
   { id: "library_space", label: "图书馆空间" },
   { id: "meeting", label: "学生中心会议室" },
+  { id: "web", label: "网页" },
 ] as const;
+export const DEFAULT_BROWSER_SITE = "drive" as const;
+const transientFacilitySites = new Set<string>([
+  "library_seat",
+  "library_space",
+  "meeting",
+]);
+export function isTransientFacilitySite(site: string): boolean {
+  return transientFacilitySites.has(site);
+}
 export type AIWebsiteId = (typeof aiWebsites)[number]["id"];
 export type AIWebsiteRequest = {
   site: AIWebsiteId;

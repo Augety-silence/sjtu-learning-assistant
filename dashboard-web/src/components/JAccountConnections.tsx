@@ -57,6 +57,7 @@ const stateLabels: Record<string, string> = {
 export function JAccountConnections() {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
+  const [campusConnected, setCampusConnected] = useState(false);
   const [clientId, setClientId] = useState("");
   const [secret, setSecret] = useState("");
   const [redirect, setRedirect] = useState("");
@@ -155,9 +156,9 @@ export function JAccountConnections() {
         <div>
           <h4>统一交大登录</h4>
           <span
-            className={`config-status ${status?.authorized ? "configured" : ""}`}
+            className={`config-status ${status?.authorized || campusConnected ? "configured" : ""}`}
           >
-            {status?.authorized ? "已连接" : "jAccount"}
+            {status?.authorized || campusConnected ? "已连接" : "jAccount"}
           </span>
         </div>
         <Button
@@ -184,7 +185,12 @@ export function JAccountConnections() {
           }}
         >
           <div className="jaccount-panel">
-            <CampusConnections onComplete={() => setOpen(false)} />
+            <CampusConnections
+              onComplete={() => setOpen(false)}
+              onStatusChange={(next) =>
+                setCampusConnected(Boolean(next.connected))
+              }
+            />
             <details>
               <summary>开放接口配置与课表授权</summary>
               <p>一次登录连接已获批的交大内容；后续同步自动续期。</p>

@@ -63,6 +63,9 @@ class WindowsCampusBrowser:
         self.session_cache = session_cache or CampusSessionCache(self.support_root, profile)
         self.exports = CampusExports()
         self.session_generation = 0
+        self.session_epoch = self.session_cache.account_epoch() if callable(getattr(self.session_cache, 'account_epoch', None)) else 0
+        self.known_ja_auth_cookie = None
+        self.session_sync_pending = False
         self.campus_login_generation = 0
         try:
             from .campus_sso import CampusSSOService
@@ -652,6 +655,9 @@ class WindowsCampusBrowser:
                         try:restored=guard.restored(epoch)
                         except (OSError,ValueError):restored=False
                         if not restored:self._fail_startup();return
+                    from .campus_web_session import ja_auth_cookie_value
+                    self.session_epoch = epoch
+                    self.known_ja_auth_cookie = ja_auth_cookie_value(rows) or ja_auth_cookie_value(self.cookie_rows(cookies))
                     self._startup_stage = 'ready'
                     self.session_ready = True
                     pending, self.session_pending = self.session_pending, []
@@ -672,27 +678,130 @@ class WindowsCampusBrowser:
         if self.clearing: return
         generation = self.session_generation
         cache_generation = self.session_cache.generation
+        login_generation = self.campus_login_generation
+        expected_epoch = getattr(self, 'session_epoch', None)
+        previous_ja = getattr(self, 'known_ja_auth_cookie', None)
         def received(cookies, error):
             if error is not None or self.clearing or generation != self.session_generation:
                 if completion: completion()
                 return
             rows = self.cookie_rows(cookies)
             def work():
-                self.session_cache.save(rows, generation=cache_generation)
-                if self.profile == 'default' and not self.clearing and generation == self.session_generation:
-                    try:
-                        from .campus_sso import CampusSSOService
-                        sso = CampusSSOService(self.support_root)
-                        try: sso.capture(rows, generation=self.campus_login_generation)
-                        finally: sso.close()
-                    except Exception: pass
-                if completion: self._ui(completion)
+                from .campus_web_session import ja_auth_cookie_value, shared_sso_rows
+                try:
+                    if expected_epoch is not None and callable(getattr(self.session_cache, 'account_epoch', None)):
+                        if self.session_cache.account_epoch() != expected_epoch:
+                            if completion: self._ui(completion)
+                            return
+                except Exception:
+                    pass
+                live_ja = ja_auth_cookie_value(rows)
+                shared = shared_sso_rows(self.support_root, self.profile, login_generation, cache=self.session_cache)
+                shared_ja = ja_auth_cookie_value(shared)
+                stale_sso = bool(shared_ja and live_ja != shared_ja and live_ja == previous_ja)
+                fresh_sso = bool(live_ja and live_ja != previous_ja and not stale_sso)
+                if stale_sso:
+                    self.session_cache.save(rows, generation=cache_generation, preserve_existing_sso=True)
+                else:
+                    self.session_cache.save(rows, generation=cache_generation)
+                    if self.profile == 'default' and not self.clearing and generation == self.session_generation:
+                        try:
+                            from .campus_sso import CampusSSOService
+                            sso = CampusSSOService(self.support_root)
+                            try: sso.capture(rows, generation=login_generation)
+                            finally: sso.close()
+                        except Exception: pass
+                def after():
+                    if not stale_sso and live_ja and not self.stopping and not self.clearing and self.campus_login_generation == login_generation:
+                        self.known_ja_auth_cookie = live_ja
+                    if fresh_sso and self.controlled and not self.stopping and not self.clearing:
+                        self._write({'type': 'session_updated', 'site': self.site})
+                    elif stale_sso and not self.stopping and not self.clearing:
+                        self.sync_shared_session()
+                    if completion: completion()
+                self._ui(after)
             threading.Thread(target=work, name='campus-webview2-checkpoint', daemon=True).start()
             if self.profile == 'default':
                 for row in rows:
                     if row['domain'].lstrip('.') == 'pan.sjtu.edu.cn' and row['name'] == 'USER_TOKEN':
                         self._write({'type': 'cloud_token', 'credential': unquote(row['value'])})
         self._get_cookies(received)
+
+    def sync_shared_session(self):
+        if self.stopping or self.clearing or getattr(self, 'session_sync_pending', False):
+            return
+        if not self.session_ready or self.core is None:
+            return
+        self.session_sync_pending = True
+        generation = self.session_generation
+        login_generation = self.campus_login_generation
+        profile = self.profile
+        def read():
+            from .campus_web_session import shared_sso_rows
+            try:
+                rows = shared_sso_rows(self.support_root, profile, login_generation, cache=self.session_cache)
+            except Exception:
+                rows = []
+            self._ui(lambda: apply(rows))
+        def apply(rows):
+            try:
+                if (self.stopping or self.clearing or self.session_generation != generation
+                        or self.campus_login_generation != login_generation or not rows or self.core is None):
+                    return
+                from .campus_web_session import ja_auth_cookie_value
+                fresh_ja = ja_auth_cookie_value(rows)
+                if not fresh_ja or fresh_ja == getattr(self, 'known_ja_auth_cookie', None):
+                    return
+                manager = self.core.CookieManager
+                for row in rows:
+                    c = manager.CreateCookie(row['name'], row['value'], row['domain'], row['path'])
+                    c.IsSecure, c.IsHttpOnly = row['secure'], row['http_only']
+                    manager.AddOrUpdateCookie(c)
+                self.known_ja_auth_cookie = fresh_ja
+                self._after_shared_session_sync()
+            finally:
+                self.session_sync_pending = False
+        threading.Thread(target=read, name='campus-webview2-sync', daemon=True).start()
+
+    def _after_shared_session_sync(self):
+        if self.stopping or self.clearing or self.core is None or self.rpc_busy or self.canvas_private_navigation:
+            return
+        parts = urlsplit(self.current_url())
+        host = parts.hostname or ''
+        if self.site in {'library_seat', 'library_space', 'meeting'}:
+            if host == 'jaccount.sjtu.edu.cn':
+                self.sso_attempts.pop(self.site, None)
+                self.library_auth_probe_url = None
+                self.core.Navigate(SITES[self.site][1])
+            elif self.auth == 'needs_login' and host == urlsplit(SITES[self.site][1]).hostname:
+                self.sso_attempts.pop(self.site, None)
+                self.library_auth_probe_url = None
+                self.resume_sso(allow_login=True)
+        elif self.site == 'canvas' and host == 'oc.sjtu.edu.cn' and parts.path in {'/login', '/login/canvas'}:
+            self.sso_attempts.pop('canvas', None)
+            self.resume_sso()
+        elif self.site == 'questionnaire' and host == 'wj.sjtu.edu.cn' and parts.path == '/user/login':
+            self.sso_attempts.pop('questionnaire', None)
+            self.resume_sso()
+        elif (self.phase == 'authenticating' or self.auth == 'needs_login') and host == 'jaccount.sjtu.edu.cn' and self.site in SITES:
+            self.sso_attempts.pop(self.site, None)
+            self.core.Navigate(SITES[self.site][1])
+
+    def sync_login_generation(self, generation, *, clear_sso_cookies=False):
+        if self.stopping or self.clearing or type(generation) is not int or generation < 0:
+            return
+        changed = generation != self.campus_login_generation
+        self.campus_login_generation = generation
+        if not changed and not clear_sso_cookies:
+            return
+        self.known_ja_auth_cookie = None
+        if clear_sso_cookies and self.core is not None:
+            try:
+                manager = self.core.CookieManager
+                for name in ('JAAuthCookie', 'JATrustCookie'):
+                    manager.DeleteCookiesWithDomainAndPath(name, 'jaccount.sjtu.edu.cn', '/')
+            except Exception:
+                pass
 
     def clear(self, *, clear_account_session=True):
         if self.clearing or self.stopping: return
@@ -843,6 +952,19 @@ class WindowsCampusBrowser:
                 except Exception as error:checked(None,error)
             else:
                 self.evaluate_fixed(sso_script,{'allow_login':allow_login},checked,async_body=True)
+            return
+        if (not self.stopping and not self.clearing and self.site == 'canvas'
+                and parts.hostname == 'oc.sjtu.edu.cn'
+                and parts.path in {'/login', '/login/canvas'}
+                and not getattr(self, 'canvas_private_navigation', False)
+                and getattr(self, 'canvas_connection', None) is None
+                and self.sso_attempts.get('canvas', 0) < 1
+                and getattr(self, 'known_ja_auth_cookie', None)):
+            self.sso_attempts['canvas'] = 1
+            try:
+                self.core.Navigate('https://oc.sjtu.edu.cn/login/openid_connect')
+            except Exception:
+                pass
             return
         if self.stopping or self.clearing or self.site != 'questionnaire' or self.sso_attempts.get(self.site, 0): return
         if parts.hostname != 'wj.sjtu.edu.cn' or parts.path not in {'/', '/questionnaire/list', '/user/login'}: return
@@ -1233,8 +1355,24 @@ class WindowsCampusBrowser:
             def received(cookies, error):
                 if error is not None or self.clearing or self.stopping or generation != self.session_generation: return
                 rows = [row for row in self.cookie_rows(cookies) if row['domain'].lstrip('.') in COOKIE_DOMAINS]
-                self._write({'type': command, 'request_id': value.get('request_id'), 'cookies': rows})
+                def emit_with_shared():
+                    merged = {(r['domain'].lstrip('.').lower(), r['path'], r['name']): r for r in rows}
+                    if 'jaccount.sjtu.edu.cn' in COOKIE_DOMAINS:
+                        from .campus_web_session import shared_sso_rows
+                        try:
+                            for r in shared_sso_rows(self.support_root, self.profile, self.campus_login_generation, cache=self.session_cache):
+                                if r['domain'].lstrip('.').lower() in COOKIE_DOMAINS:
+                                    merged[(r['domain'].lstrip('.').lower(), r['path'], r['name'])] = r
+                        except Exception:
+                            pass
+                    if not self.stopping and not self.clearing and generation == self.session_generation:
+                        self._write({'type': command, 'request_id': value.get('request_id'), 'cookies': list(merged.values())})
+                threading.Thread(target=emit_with_shared, name='campus-webview2-cookies', daemon=True).start()
             self._get_cookies(received)
+        elif command == 'sync_session':
+            self.sync_shared_session()
+        elif command == 'sync_login_generation':
+            self.sync_login_generation(value.get('generation'), clear_sso_cookies=bool(value.get('clear_sso_cookies')))
         elif command == 'download': self._begin_download(value)
 
     def shutdown(self, *, failed=False):
